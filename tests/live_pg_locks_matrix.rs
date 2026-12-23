@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 #[test]
-fn release_package_has_atlas_svg_plates_readme_and_pg14_17_ci_matrix() {
+fn release_package_has_atlas_svg_plates_readme_and_local_verification() {
     assert_eq!(LIVE_CASES_60.len(), 60);
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
 
@@ -41,11 +41,19 @@ fn release_package_has_atlas_svg_plates_readme_and_pg14_17_ci_matrix() {
         _ => panic!("expected ExecMode::Tx on fixture 36"),
     }
 
-    let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("ci.yml");
-    for ver in ["\"14\"", "\"15\"", "\"16\"", "\"17\""] {
-        assert!(ci.contains(ver), "ci.yml missing Postgres {ver} matrix leg");
+    assert!(
+        !root.join(".github/workflows").exists(),
+        ".github/workflows should not be present (CI is local)"
+    );
+    assert!(root.join("scripts/verify.sh").is_file());
+    assert!(root.join("scripts/security.sh").is_file());
+    for ver in ["14.25", "15.20", "16.16", "17.12"] {
+        assert!(
+            readme.contains(ver),
+            "README missing Postgres {ver} matrix result"
+        );
     }
-    assert!(ci.contains("live_pg_locks_matrix"));
+    assert!(readme.contains("live_pg_locks_matrix"));
 }
 
 #[test]

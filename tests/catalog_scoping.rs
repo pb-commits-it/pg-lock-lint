@@ -168,25 +168,30 @@ fn multi_statement_utf8_spans_and_nul_rejection() {
 }
 
 #[test]
-fn cargo_config_sets_docs_rs_and_ci_installs_libclang() {
+fn cargo_config_sets_docs_rs_and_local_verify_and_security_scripts_exist() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let cargo_cfg = std::fs::read_to_string(root.join(".cargo/config.toml"))
         .expect(".cargo/config.toml must exist for clean-clone portability");
     assert!(cargo_cfg.contains("DOCS_RS = \"1\""));
-    let ci =
-        std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("ci.yml must exist");
-    assert!(ci.contains("libclang-dev"));
     assert!(
-        ci.contains("security:"),
-        "ci.yml must include a security job"
+        !root.join(".github/workflows").exists(),
+        ".github/workflows should not be present (CI is local)"
     );
-    assert!(ci.contains("gitleaks"), "security job must run gitleaks");
+    let verify_sh =
+        std::fs::read_to_string(root.join("scripts/verify.sh")).expect("scripts/verify.sh");
+    assert!(verify_sh.contains("cargo fmt"));
+    assert!(verify_sh.contains("cargo clippy"));
+    assert!(verify_sh.contains("cargo test"));
+    let security_sh =
+        std::fs::read_to_string(root.join("scripts/security.sh")).expect("scripts/security.sh");
     assert!(
-        ci.contains("cargo-audit"),
-        "security job must run cargo-audit"
+        security_sh.contains("gitleaks"),
+        "security.sh must run gitleaks"
     );
-    assert!(ci.contains("components: rustfmt, clippy"));
-    assert!(!ci.contains("macos-14"), "macos-14 runner is unsupported");
+    assert!(
+        security_sh.contains("cargo-audit"),
+        "security.sh must run cargo-audit"
+    );
 }
 
 #[test]

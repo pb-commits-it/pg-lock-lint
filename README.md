@@ -39,15 +39,15 @@ Tables created earlier in the same migration file are tracked in `CatalogTracker
 
 ## Measured Results
 
-All measurements were recorded on an `AMD Ryzen 7 9700X 8-Core Processor` under concurrent host load (`loadavg 76.92` across `16` hardware threads; CPU only; GPU: not measured). Across the `60`-case live matrix, `57` fixtures compare `pg_locks` and `pg_class.relfilenode` directly (`50` inside `BEGIN ... ROLLBACK` and `7` non-transactional `CONCURRENTLY` / `VACUUM` fixtures via 2-session probes), the `3` illegal in-transaction `CONCURRENTLY` fixtures (`5`, `10`, `56`) assert live `SQLSTATE 25001` rejection, and fixture `36` sets `TimeZone = 'Asia/Kolkata'` in PostgreSQL to confirm the non-UTC `timestamp -> timestamptz` heap rewrite predicted when `UTC` is unproven.
+All measurements were recorded on an `AMD Ryzen 7 9700X 8-Core Processor` (`16` hardware threads, host `loadavg 6.77`–`7.38`; CPU only; GPU: not measured). Across the `60`-case live matrix, `57` fixtures compare `pg_locks` and `pg_class.relfilenode` directly (`50` inside `BEGIN ... ROLLBACK` and `7` non-transactional `CONCURRENTLY` / `VACUUM` fixtures via 2-session probes), the `3` illegal in-transaction `CONCURRENTLY` fixtures (`5`, `10`, `56`) assert live `SQLSTATE 25001` rejection, and fixture `36` sets `TimeZone = 'Asia/Kolkata'` in PostgreSQL to confirm the non-UTC `timestamp -> timestamptz` heap rewrite predicted when `UTC` is unproven.
 
 | Benchmark / Verification Suite | Method & Sample Size | Measured Result |
 |---|---|---|
-| Live PostgreSQL `14.25` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `4.98 s`) |
-| Live PostgreSQL `15.20` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `6.00 s`) |
-| Live PostgreSQL `16.16` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `5.76 s`) |
-| Live PostgreSQL `17.12` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `3.27 s`) |
-| End-to-end CLI + SARIF v2.1.0 pass | `61` `.sql` files (`60` DDL cases), release binary, `n = 200` (`loadavg 76.9`) | **`15.48 ms` p50** (`4.89 ms` min · `54.59 ms` p95 · `96.74 ms` max) |
+| Live PostgreSQL `14.25` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `0.97 s`) |
+| Live PostgreSQL `15.20` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `0.99 s`) |
+| Live PostgreSQL `16.16` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `0.90 s`) |
+| Live PostgreSQL `17.12` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `0.61 s`) |
+| End-to-end CLI + SARIF v2.1.0 pass | `61` `.sql` files (`60` DDL cases), release binary, `n = 200` (`loadavg 7.38`) | **`2.87 ms` p50** (`2.67 ms` min · `3.52 ms` p95 · `4.58 ms` max) |
 | `ProcSleep` queue pileup (`500` read RPS + `120` write RPS, `1.5 s` reader) | Discrete-event simulation (`tests/queue_pileup.rs`) | **`930` stalled** (no timeout) vs **`31`** (`50 ms` timeout) vs **`0`** (`CONCURRENTLY`) |
 
 ## What Did Not Work & Empirical Calibration
@@ -74,11 +74,18 @@ cargo build --release --locked
 ./target/release/pg-lock-lint check path/to/migrations --pg 17 --format pr-markdown
 ```
 
+## Verification
+
+```bash
+./scripts/verify.sh && ./scripts/security.sh
+```
+
+- `./scripts/verify.sh` configures `libclang` / `DOCS_RS` for `libpg_query` and runs `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings`, and `cargo test --all-targets --locked` (unit 60-DDL matrix, rule edge cases, catalog scoping, `ProcSleep` queue pileup simulation, and SARIF CLI tests).
+- `./scripts/security.sh` installs SHA-256-pinned scanners and runs `gitleaks git`, `gitleaks dir`, and `cargo-audit audit --deny warnings`.
+
 ### Reproducing the Live PostgreSQL 14–17 Verification Matrix
 
 ```bash
-cargo test --all-targets --locked
-
 docker run -d --name pg-lock-lint-pg17 \
   -e POSTGRES_PASSWORD=testpassword -p 127.0.0.1:55417:5432 postgres:17-alpine
 DATABASE_URL="postgres://postgres:testpassword@127.0.0.1:55417/postgres" \

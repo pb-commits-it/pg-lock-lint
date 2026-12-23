@@ -60,9 +60,9 @@
 
   <!-- Measured CPU Latency Readout -->
   <rect x="44" y="442" width="408" height="88" fill="#0E1E40" stroke="#284378"/>
-  <text x="58" y="465" class="mono muted" font-size="10" font-weight="600">61-FILE CLI + SARIF LATENCY (n = 200, HOST LOADAVG 76.9)</text>
-  <text x="58" y="492" class="mono" font-size="20" font-weight="700">15.48 ms <tspan font-size="11" font-weight="500" class="muted">p50</tspan></text>
-  <text x="206" y="489" class="mono muted" font-size="10.5">min 4.89 · p95 54.59 · max 96.74 ms</text>
+  <text x="58" y="465" class="mono muted" font-size="10" font-weight="600">61-FILE CLI + SARIF LATENCY (n = 200, HOST LOADAVG 7.38)</text>
+  <text x="58" y="492" class="mono" font-size="20" font-weight="700">2.87 ms <tspan font-size="11" font-weight="500" class="muted">p50</tspan></text>
+  <text x="206" y="489" class="mono muted" font-size="10.5">min 2.67 · p95 3.52 · max 4.58 ms</text>
   <text x="58" y="514" class="mono muted" font-size="9.5">CPU: AMD Ryzen 7 9700X (8C/16T) · GPU: not measured ($0 CPU)</text>
 
   <!-- Right Column: Hero Chart -->
@@ -115,22 +115,22 @@
   <rect x="490" y="422" width="138" height="80" fill="#102247" stroke="#4D82F3"/>
   <text x="504" y="446" class="mono muted" font-size="10.5">PostgreSQL 14.25</text>
   <text x="504" y="470" class="mono cyano" font-size="18" font-weight="700">60 / 60</text>
-  <text x="504" y="487" class="mono muted" font-size="10">0 diff · 4.98 s</text>
+  <text x="504" y="487" class="mono muted" font-size="10">0 diff · 0.97 s</text>
 
   <rect x="636" y="422" width="138" height="80" fill="#102247" stroke="#4D82F3"/>
   <text x="650" y="446" class="mono muted" font-size="10.5">PostgreSQL 15.20</text>
   <text x="650" y="470" class="mono cyano" font-size="18" font-weight="700">60 / 60</text>
-  <text x="650" y="487" class="mono muted" font-size="10">0 diff · 6.00 s</text>
+  <text x="650" y="487" class="mono muted" font-size="10">0 diff · 0.99 s</text>
 
   <rect x="782" y="422" width="138" height="80" fill="#102247" stroke="#4D82F3"/>
   <text x="796" y="446" class="mono muted" font-size="10.5">PostgreSQL 16.16</text>
   <text x="796" y="470" class="mono cyano" font-size="18" font-weight="700">60 / 60</text>
-  <text x="796" y="487" class="mono muted" font-size="10">0 diff · 5.76 s</text>
+  <text x="796" y="487" class="mono muted" font-size="10">0 diff · 0.90 s</text>
 
   <rect x="928" y="422" width="148" height="80" fill="#102247" stroke="#4D82F3"/>
   <text x="942" y="446" class="mono muted" font-size="10.5">PostgreSQL 17.12</text>
   <text x="942" y="470" class="mono cyano" font-size="18" font-weight="700">60 / 60</text>
-  <text x="942" y="487" class="mono muted" font-size="10">0 diff · 3.27 s</text>
+  <text x="942" y="487" class="mono muted" font-size="10">0 diff · 0.61 s</text>
 
   <text x="490" y="524" class="mono muted" font-size="9.5">Method: BEGIN..ROLLBACK pg_locks + 2-session snapshot/VACUUM probes; pre/post relfilenode diff.</text>
 </svg>
