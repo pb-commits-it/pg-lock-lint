@@ -89,3 +89,24 @@ fn share_and_share_update_exclusive_queue_semantics_and_hazard_wiring() {
     assert_eq!(rep.hazards[0].rule_id, "PGL008");
     assert_eq!(rep.hazards[0].simulated_blocked_queries, 930);
 }
+
+#[test]
+fn high_event_count_queue_simulation_runs_in_linear_time() {
+    let t0 = std::time::Instant::now();
+    let res = simulate_lock_queue(QueueSimConfig {
+        ddl_lock: PgLockMode::AccessExclusive,
+        traffic: TrafficProfile {
+            select_rps: 500.0,
+            write_rps: 120.0,
+            slow_reader_ms: 300_000,
+        },
+        lock_timeout_ms: None,
+        ddl_exec_ms: 0,
+    });
+    assert_eq!(res.total_stalled_queries, 186_000);
+    assert!(
+        t0.elapsed().as_millis() < 500,
+        "O(1) bitmask arrival check must finish 186k events in <500ms, took {:?}",
+        t0.elapsed()
+    );
+}

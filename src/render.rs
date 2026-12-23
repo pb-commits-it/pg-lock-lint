@@ -114,13 +114,14 @@ pub fn format_pr_markdown(report: &LintReport) -> String {
             .iter()
             .filter(|h| !h.safe_recipe_sql.is_empty())
         {
+            let body = h.safe_recipe_sql.join("\n");
+            let fence = "`".repeat(max_backtick_run(&body).max(2) + 1);
             let _ = writeln!(
                 out,
-                "**`{}`** (`{}:{}`):\n```sql\n{}\n```\n",
+                "**`{}`** (`{}:{}`):\n{fence}sql\n{body}\n{fence}\n",
                 h.rule_id,
                 escape_md_cell(&normalize_sarif_uri(&h.file)),
                 h.span.start_line,
-                h.safe_recipe_sql.join("\n")
             );
         }
         let _ = writeln!(out, "</details>");
@@ -133,4 +134,17 @@ fn escape_md_cell(s: &str) -> String {
         .replace('|', "\\|")
         .replace('`', "'")
         .replace(['\n', '\r'], " ")
+}
+
+fn max_backtick_run(s: &str) -> usize {
+    let (mut best, mut cur) = (0usize, 0usize);
+    for b in s.bytes() {
+        if b == b'`' {
+            cur += 1;
+            best = best.max(cur);
+        } else {
+            cur = 0;
+        }
+    }
+    best
 }

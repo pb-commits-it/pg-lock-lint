@@ -144,6 +144,7 @@ fn sarif_2_1_0_schema_properties_regions_and_fixes() {
     assert_eq!(doc["version"], "2.1.0");
 
     let run = &doc["runs"][0];
+    assert_eq!(run["columnKind"], "unicodeCodePoints");
     assert_eq!(run["tool"]["driver"]["name"], "pg-lock-lint");
     let rules = run["tool"]["driver"]["rules"]
         .as_array()
@@ -159,7 +160,11 @@ fn sarif_2_1_0_schema_properties_regions_and_fixes() {
     assert_eq!(res["properties"]["simulatedBlockedQueries"], 930);
 
     let loc = &res["locations"][0]["physicalLocation"];
-    assert!(!loc["artifactLocation"]["uri"].as_str().unwrap().is_empty());
+    let uri = loc["artifactLocation"]["uri"].as_str().unwrap();
+    assert!(
+        uri.starts_with("file:///"),
+        "external absolute path must emit file:/// URI, got `{uri}`"
+    );
     let reg = &loc["region"];
     assert_eq!(reg["startLine"], 2);
     assert_eq!(reg["startColumn"], 1);

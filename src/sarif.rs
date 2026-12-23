@@ -80,6 +80,7 @@ pub fn format_sarif(report: &LintReport) -> Result<String, LintError> {
         "$schema": SARIF_SCHEMA_URL,
         "version": "2.1.0",
         "runs": [{
+            "columnKind": "unicodeCodePoints",
             "tool": {
                 "driver": {
                     "name": "pg-lock-lint",
@@ -171,17 +172,28 @@ fn sarif_region(span: SourceSpan) -> serde_json::Value {
 
 pub fn normalize_sarif_uri(raw_path: &str) -> String {
     let path = std::path::Path::new(raw_path);
-    let rel = if path.is_absolute() {
-        std::env::current_dir()
-            .ok()
-            .and_then(|cwd| path.strip_prefix(cwd).ok())
-            .unwrap_or(path)
-    } else {
-        path
-    };
-    let s = rel.to_string_lossy().replace('\\', "/");
-    s.strip_prefix("./")
-        .unwrap_or(&s)
-        .trim_start_matches('/')
-        .to_string()
+    if path.is_absolute() {
+        if let Ok(cwd) = std::env::current_dir() {
+            if let Ok(rel) = path.strip_prefix(&cwd) {
+                return encode_uri_path(&rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+        let abs = path.to_string_lossy().replace('\\', "/");
+        return format!("file:///{}", encode_uri_path(abs.trim_start_matches('/')));
+    }
+    let s = path.to_string_lossy().replace('\\', "/");
+    encode_uri_path(s.strip_prefix("./").unwrap_or(&s).trim_start_matches('/'))
+}
+
+fn encode_uri_path(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }

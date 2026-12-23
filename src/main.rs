@@ -26,21 +26,25 @@ struct CliOptions {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{USAGE}");
-        return if args.is_empty() {
-            ExitCode::from(2)
-        } else {
-            ExitCode::SUCCESS
-        };
+    if args.is_empty() {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
     }
-    if args.len() == 1 && (args[0] == "-V" || args[0] == "--version") {
+    if matches!(args[0].as_str(), "-h" | "--help") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if args.len() == 1 && matches!(args[0].as_str(), "-V" | "--version") {
         println!("pg-lock-lint {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
 
     let opts = match parse_cli(&args) {
-        Ok(o) => o,
+        Ok(Some(o)) => o,
+        Ok(None) => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
         Err(err) => {
             eprintln!("error: {err}\n\n{USAGE}");
             return ExitCode::from(2);
@@ -83,7 +87,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn parse_cli(args: &[String]) -> Result<CliOptions, LintError> {
+fn parse_cli(args: &[String]) -> Result<Option<CliOptions>, LintError> {
     if args.first().map(String::as_str) != Some("check") {
         return Err(LintError::InvalidArgument(format!(
             "unknown subcommand `{}` (expected `check`)",
@@ -100,6 +104,7 @@ fn parse_cli(args: &[String]) -> Result<CliOptions, LintError> {
     while i < args.len() {
         let arg = &args[i];
         match arg.as_str() {
+            "-h" | "--help" => return Ok(None),
             "--pg" => {
                 i += 1;
                 pg_version = PgVersion::parse(require_val(args, i, "--pg")?)?;
@@ -141,12 +146,12 @@ fn parse_cli(args: &[String]) -> Result<CliOptions, LintError> {
         ));
     }
 
-    Ok(CliOptions {
+    Ok(Some(CliOptions {
         paths,
         pg_version,
         format,
         traffic,
-    })
+    }))
 }
 
 fn require_val<'a>(args: &'a [String], idx: usize, flag: &str) -> Result<&'a str, LintError> {

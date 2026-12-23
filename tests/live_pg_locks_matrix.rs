@@ -160,7 +160,10 @@ fn run_live_case(
         ExecMode::ConcurrentSnapshot { probe_sql } => {
             let (oid, _, before_node, watched_oids) = snapshot_rel(client, case.inspect_rel);
             client
-                .batch_execute("BEGIN; INSERT INTO sentinel_tx VALUES (1);")
+                .batch_execute(&format!(
+                    "BEGIN; SELECT count(*) FROM {}; INSERT INTO sentinel_tx VALUES (1);",
+                    case.inspect_rel
+                ))
                 .unwrap();
             let (tx, rx) = mpsc::channel();
             let (url, sql) = (db_url.to_string(), probe_sql.to_string());
