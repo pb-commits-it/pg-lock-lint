@@ -1,3 +1,168 @@
-fn main() {
-    println!("pg-lock-lint {}", env!("CARGO_PKG_VERSION"));
+use pg_lock_lint::render::format_report;
+use pg_lock_lint::sarif::OutputFormat;
+use pg_lock_lint::{analyze_migrations, LintError, PgVersion, TrafficProfile};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const USAGE: &str = "\
+Usage:
+  pg-lock-lint check <dir_or_sql...> [options]
+
+Options:
+  --pg <14|15|16|17>                         Target PostgreSQL version (default: 17)
+  --format <text|json|sarif|pr-markdown>     Output format (default: text)
+  --read-rps <float>                         Simulated SELECT RPS (default: 500)
+  --write-rps <float>                        Simulated INSERT/UPDATE/DELETE RPS (default: 120)
+  --slow-query-ms <ms>                       Active reader duration in ms (default: 1000)
+  -h, --help                                 Print help
+  -V, --version                              Print version";
+
+struct CliOptions {
+    paths: Vec<PathBuf>,
+    pg_version: PgVersion,
+    format: OutputFormat,
+    traffic: TrafficProfile,
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{USAGE}");
+        return if args.is_empty() {
+            ExitCode::from(2)
+        } else {
+            ExitCode::SUCCESS
+        };
+    }
+    if args.len() == 1 && (args[0] == "-V" || args[0] == "--version") {
+        println!("pg-lock-lint {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+
+    let opts = match parse_cli(&args) {
+        Ok(o) => o,
+        Err(err) => {
+            eprintln!("error: {err}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+
+    let path_refs: Vec<&Path> = opts.paths.iter().map(PathBuf::as_path).collect();
+    let report = match analyze_migrations(&path_refs, opts.pg_version, opts.traffic) {
+        Ok(r) => r,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::from(2);
+        }
+    };
+
+    match format_report(&report, opts.format) {
+        Ok(rendered) => {
+            if rendered.ends_with('\n') {
+                print!("{rendered}");
+            } else {
+                println!("{rendered}");
+            }
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::from(2);
+        }
+    }
+
+    for perr in &report.parse_errors {
+        eprintln!("parse error in {}: {}", perr.file, perr.message);
+    }
+
+    if !report.parse_errors.is_empty() {
+        ExitCode::from(2)
+    } else if !report.hazards.is_empty() {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn parse_cli(args: &[String]) -> Result<CliOptions, LintError> {
+    if args.first().map(String::as_str) != Some("check") {
+        return Err(LintError::InvalidArgument(format!(
+            "unknown subcommand `{}` (expected `check`)",
+            args.first().map_or("", String::as_str)
+        )));
+    }
+
+    let mut paths = Vec::new();
+    let mut pg_version = PgVersion::V17;
+    let mut format = OutputFormat::Text;
+    let mut traffic = TrafficProfile::default();
+
+    let mut i = 1usize;
+    while i < args.len() {
+        let arg = &args[i];
+        match arg.as_str() {
+            "--pg" => {
+                i += 1;
+                pg_version = PgVersion::parse(require_val(args, i, "--pg")?)?;
+            }
+            "--format" => {
+                i += 1;
+                format = OutputFormat::parse(require_val(args, i, "--format")?)?;
+            }
+            "--read-rps" => {
+                i += 1;
+                traffic.select_rps =
+                    parse_nonneg_f64(require_val(args, i, "--read-rps")?, "--read-rps")?;
+            }
+            "--write-rps" => {
+                i += 1;
+                traffic.write_rps =
+                    parse_nonneg_f64(require_val(args, i, "--write-rps")?, "--write-rps")?;
+            }
+            "--slow-query-ms" => {
+                i += 1;
+                let raw = require_val(args, i, "--slow-query-ms")?;
+                traffic.slow_reader_ms = raw.parse::<u64>().map_err(|_| {
+                    LintError::InvalidArgument(format!("invalid --slow-query-ms `{raw}`"))
+                })?;
+            }
+            flag if flag.starts_with('-') => {
+                return Err(LintError::InvalidArgument(format!(
+                    "unknown option `{flag}`"
+                )));
+            }
+            positional => paths.push(PathBuf::from(positional)),
+        }
+        i += 1;
+    }
+
+    if paths.is_empty() {
+        return Err(LintError::InvalidArgument(
+            "missing required <dir_or_sql...> argument".to_string(),
+        ));
+    }
+
+    Ok(CliOptions {
+        paths,
+        pg_version,
+        format,
+        traffic,
+    })
+}
+
+fn require_val<'a>(args: &'a [String], idx: usize, flag: &str) -> Result<&'a str, LintError> {
+    args.get(idx)
+        .map(String::as_str)
+        .ok_or_else(|| LintError::InvalidArgument(format!("missing value for `{flag}`")))
+}
+
+fn parse_nonneg_f64(raw: &str, flag: &str) -> Result<f64, LintError> {
+    let val: f64 = raw
+        .parse()
+        .map_err(|_| LintError::InvalidArgument(format!("invalid {flag} `{raw}`")))?;
+    if !val.is_finite() || val < 0.0 {
+        return Err(LintError::InvalidArgument(format!(
+            "{flag} must be a finite non-negative number, got `{raw}`"
+        )));
+    }
+    Ok(val)
 }

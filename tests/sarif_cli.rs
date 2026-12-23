@@ -1,0 +1,224 @@
+use std::process::Command;
+
+fn bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_pg-lock-lint"))
+}
+
+#[test]
+fn cli_exit_codes_zero_one_two_and_flag_validation() {
+    let dir = std::env::temp_dir().join(format!("pg_lock_lint_cli_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let safe_sql = dir.join("001_safe.sql");
+    std::fs::write(
+        &safe_sql,
+        "CREATE TABLE items (id bigint PRIMARY KEY);\nCREATE INDEX CONCURRENTLY idx_items ON existing_t (id);\n",
+    )
+    .unwrap();
+
+    let hazard_sql = dir.join("002_hazard.sql");
+    std::fs::write(
+        &hazard_sql,
+        "-- header comment\nALTER TABLE orders ADD CONSTRAINT fk_u FOREIGN KEY (user_id) REFERENCES users(id);\n",
+    )
+    .unwrap();
+
+    let bad_sql = dir.join("003_syntax_err.sql");
+    std::fs::write(&bad_sql, "ALTER TABLE orders THIS IS NOT VALID SQL;\n").unwrap();
+
+    // Exit 0 on safe migration
+    let out_safe = bin()
+        .args([
+            "check",
+            safe_sql.to_str().unwrap(),
+            "--pg",
+            "17",
+            "--format",
+            "text",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out_safe.status.code(), Some(0), "safe SQL must exit 0");
+
+    // Exit 1 on blocking hazard
+    let out_haz = bin()
+        .args([
+            "check",
+            hazard_sql.to_str().unwrap(),
+            "--pg",
+            "17",
+            "--format",
+            "text",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out_haz.status.code(), Some(1), "blocking DDL must exit 1");
+    let text_stdout = String::from_utf8_lossy(&out_haz.stdout);
+    assert!(
+        text_stdout.contains("PGL004"),
+        "text output missing rule ID: {text_stdout}"
+    );
+
+    // Exit 2 on SQL parse error
+    let out_parse_err = bin()
+        .args(["check", bad_sql.to_str().unwrap(), "--pg", "17"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out_parse_err.status.code(),
+        Some(2),
+        "SQL syntax error must exit 2"
+    );
+
+    // Exit 2 on missing file
+    let out_missing = bin()
+        .args([
+            "check",
+            dir.join("missing.sql").to_str().unwrap(),
+            "--pg",
+            "17",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out_missing.status.code(),
+        Some(2),
+        "missing path must exit 2"
+    );
+
+    // Exit 2 on invalid --pg version and non-finite --read-rps
+    let out_bad_pg = bin()
+        .args(["check", safe_sql.to_str().unwrap(), "--pg", "13"])
+        .output()
+        .unwrap();
+    assert_eq!(out_bad_pg.status.code(), Some(2));
+
+    let out_nan = bin()
+        .args(["check", safe_sql.to_str().unwrap(), "--read-rps", "NaN"])
+        .output()
+        .unwrap();
+    assert_eq!(out_nan.status.code(), Some(2));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sarif_2_1_0_schema_properties_regions_and_fixes() {
+    let dir = std::env::temp_dir().join(format!("pg_lock_lint_sarif_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mig = dir.join("010_lock.sql");
+    std::fs::write(
+        &mig,
+        "-- migration\nALTER TABLE users ADD COLUMN nick text;\n",
+    )
+    .unwrap();
+
+    let out = bin()
+        .args([
+            "check",
+            mig.to_str().unwrap(),
+            "--pg",
+            "17",
+            "--format",
+            "sarif",
+            "--read-rps",
+            "500",
+            "--write-rps",
+            "120",
+            "--slow-query-ms",
+            "1500",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid SARIF JSON");
+    let schema = doc["$schema"].as_str().expect("$schema string");
+    assert!(
+        schema.ends_with("/sarif-schema-2.1.0.json"),
+        "unexpected $schema: {schema}"
+    );
+    assert_eq!(doc["version"], "2.1.0");
+
+    let run = &doc["runs"][0];
+    assert_eq!(run["tool"]["driver"]["name"], "pg-lock-lint");
+    let rules = run["tool"]["driver"]["rules"]
+        .as_array()
+        .expect("rules array");
+    assert_eq!(rules.len(), 14);
+    assert_eq!(rules[0]["id"], "PGL001");
+    assert_eq!(rules[13]["id"], "PGL014");
+
+    let res = &run["results"][0];
+    assert_eq!(res["ruleId"], "PGL008");
+    assert_eq!(res["ruleIndex"], 7);
+    assert_eq!(res["level"], "error");
+    assert_eq!(res["properties"]["simulatedBlockedQueries"], 930);
+
+    let loc = &res["locations"][0]["physicalLocation"];
+    assert!(!loc["artifactLocation"]["uri"].as_str().unwrap().is_empty());
+    let reg = &loc["region"];
+    assert_eq!(reg["startLine"], 2);
+    assert_eq!(reg["startColumn"], 1);
+    assert!(reg["endLine"].as_u64().unwrap() >= 2);
+
+    let fix = &res["fixes"][0];
+    assert!(!fix["description"]["text"].as_str().unwrap().is_empty());
+    let replacement_sql = fix["artifactChanges"][0]["replacements"][0]["insertedContent"]["text"]
+        .as_str()
+        .expect("SARIF fix insertedContent.text");
+    assert!(replacement_sql.contains("SET LOCAL lock_timeout"));
+    pg_query::parse(replacement_sql).expect("SARIF fix SQL must parse cleanly");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pr_markdown_and_json_formatters_render_tables_and_escape_pipes() {
+    let dir = std::env::temp_dir().join(format!("pg_lock_lint_md_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mig = dir.join("020_pipe.sql");
+    std::fs::write(&mig, "CREATE INDEX idx_pipe ON \"audit|events\" (id);\n").unwrap();
+
+    let md_out = bin()
+        .args([
+            "check",
+            mig.to_str().unwrap(),
+            "--pg",
+            "16",
+            "--format",
+            "pr-markdown",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(md_out.status.code(), Some(1));
+    let md = String::from_utf8_lossy(&md_out.stdout);
+    assert!(md.contains("| Rule | Location | Target | Max Lock | Heap Rewrite |"));
+    assert!(
+        md.contains("\\|"),
+        "pipe character in table name must be escaped in Markdown table: {md}"
+    );
+    assert!(md.contains("CREATE INDEX CONCURRENTLY"));
+
+    let json_out = bin()
+        .args([
+            "check",
+            mig.to_str().unwrap(),
+            "--pg",
+            "15",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(json_out.status.code(), Some(1));
+    let parsed: serde_json::Value = serde_json::from_slice(&json_out.stdout).expect("valid JSON");
+    assert_eq!(parsed["hazards"][0]["rule_id"], "PGL001");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

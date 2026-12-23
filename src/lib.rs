@@ -8,11 +8,13 @@ pub mod locks;
 pub mod queue_sim;
 pub mod recipes;
 mod recipes_maint;
+pub mod render;
 pub mod rules;
 mod rules_add_col;
 mod rules_alter;
 mod rules_constraints;
 mod rules_maint;
+pub mod sarif;
 
 use crate::catalog::CatalogTracker;
 use crate::loader::load_migration_inputs;
@@ -32,6 +34,18 @@ pub enum PgVersion {
 impl PgVersion {
     pub const fn as_u8(self) -> u8 {
         self as u8
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, LintError> {
+        match raw.trim() {
+            "14" => Ok(Self::V14),
+            "15" => Ok(Self::V15),
+            "16" => Ok(Self::V16),
+            "17" => Ok(Self::V17),
+            other => Err(LintError::InvalidArgument(format!(
+                "unsupported PostgreSQL version `{other}` (expected 14, 15, 16, or 17)"
+            ))),
+        }
     }
 }
 
