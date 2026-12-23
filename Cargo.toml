@@ -2,7 +2,7 @@
 name = "pg-lock-lint"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "MIT"
 description = "Zero-downtime PostgreSQL 14-17 DDL lock, heap-rewrite, and wait-queue simulator"
 repository = "https://github.com/pb-commits-it/pg-lock-lint"
