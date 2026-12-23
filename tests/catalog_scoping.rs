@@ -176,6 +176,17 @@ fn cargo_config_sets_docs_rs_and_ci_installs_libclang() {
     let ci =
         std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("ci.yml must exist");
     assert!(ci.contains("libclang-dev"));
+    assert!(
+        ci.contains("security:"),
+        "ci.yml must include a security job"
+    );
+    assert!(ci.contains("gitleaks"), "security job must run gitleaks");
+    assert!(
+        ci.contains("cargo-audit"),
+        "security job must run cargo-audit"
+    );
+    assert!(ci.contains("components: rustfmt, clippy"));
+    assert!(!ci.contains("macos-14"), "macos-14 runner is unsupported");
 }
 
 #[test]

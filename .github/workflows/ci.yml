@@ -4,6 +4,34 @@ permissions:
   contents: read
 
 jobs:
+  security:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.88.0
+          components: rustfmt, clippy
+      - name: Run gitleaks secret scan (git history + working tree)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "${RUNNER_TEMP}/gitleaks.tar.gz" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  ${RUNNER_TEMP}/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/gitleaks.tar.gz" -C "${RUNNER_TEMP}" gitleaks
+          "${RUNNER_TEMP}/gitleaks" git --redact --exit-code 1 --no-banner .
+          "${RUNNER_TEMP}/gitleaks" dir --redact --exit-code 1 --no-banner .
+      - name: Run cargo-audit RustSec dependency audit
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "${RUNNER_TEMP}/cargo-audit.tgz" \
+            https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz
+          echo "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811  ${RUNNER_TEMP}/cargo-audit.tgz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/cargo-audit.tgz" -C "${RUNNER_TEMP}"
+          "${RUNNER_TEMP}/cargo-audit-x86_64-unknown-linux-musl-v0.23.0/cargo-audit" audit --deny warnings
+
   pg-matrix:
     strategy:
       fail-fast: false
@@ -27,7 +55,7 @@ jobs:
       - run: dpkg -s libclang-dev >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y --no-install-recommends libclang-dev)
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: 1.85.0
+          toolchain: 1.88.0
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all -- --check && cargo clippy --all-targets --locked -- -D warnings
