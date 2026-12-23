@@ -30,6 +30,16 @@ fn release_package_has_atlas_svg_plates_readme_and_pg14_17_ci_matrix() {
     let readme = std::fs::read_to_string(root.join("README.md")).expect("README.md must exist");
     assert!(readme.contains("<picture>") && readme.contains("pg-lock-lint-plate-dark.svg"));
     assert!(readme.contains("pg-lock-lint-plate.svg"));
+    assert!(readme.contains("Asia/Kolkata"));
+    match LIVE_CASES_60[35].mode {
+        ExecMode::Tx { in_tx_pre, .. } => {
+            assert_eq!(
+                in_tx_pre,
+                "SET LOCAL lock_timeout = '2s'; SET LOCAL timezone = 'Asia/Kolkata';"
+            );
+        }
+        _ => panic!("expected ExecMode::Tx on fixture 36"),
+    }
 
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("ci.yml");
     for ver in ["\"14\"", "\"15\"", "\"16\"", "\"17\""] {

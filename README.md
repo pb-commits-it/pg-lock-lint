@@ -43,10 +43,10 @@ All measurements were recorded on an `AMD Ryzen 7 9700X 8-Core Processor` under 
 
 | Benchmark / Verification Suite | Method & Sample Size | Measured Result |
 |---|---|---|
-| Live PostgreSQL `14.25` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `8.21 s`) |
-| Live PostgreSQL `15.20` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `8.40 s`) |
-| Live PostgreSQL `16.16` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `4.55 s`) |
-| Live PostgreSQL `17.12` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `3.97 s`) |
+| Live PostgreSQL `14.25` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `4.98 s`) |
+| Live PostgreSQL `15.20` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `6.00 s`) |
+| Live PostgreSQL `16.16` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `5.76 s`) |
+| Live PostgreSQL `17.12` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `3.27 s`) |
 | End-to-end CLI + SARIF v2.1.0 pass | `61` `.sql` files (`60` DDL cases), release binary, `n = 200` (`loadavg 76.9`) | **`15.48 ms` p50** (`4.89 ms` min · `54.59 ms` p95 · `96.74 ms` max) |
 | `ProcSleep` queue pileup (`500` read RPS + `120` write RPS, `1.5 s` reader) | Discrete-event simulation (`tests/queue_pileup.rs`) | **`930` stalled** (no timeout) vs **`31`** (`50 ms` timeout) vs **`0`** (`CONCURRENTLY`) |
 
