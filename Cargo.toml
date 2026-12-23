@@ -1,0 +1,26 @@
+[package]
+name = "pg-lock-lint"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+description = "Zero-downtime PostgreSQL 14-17 DDL lock, heap-rewrite, and wait-queue simulator"
+repository = "https://github.com/pb-commits-it/pg-lock-lint"
+keywords = ["postgresql", "migrations", "ddl", "locks", "sarif"]
+categories = ["command-line-utilities", "database", "development-tools"]
+
+[lib]
+name = "pg_lock_lint"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pg-lock-lint"
+path = "src/main.rs"
+
+[dependencies]
+pg_query = "6.2.1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[dev-dependencies]
+postgres = "0.19"
