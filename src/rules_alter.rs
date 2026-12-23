@@ -198,7 +198,9 @@ fn eval_subcmd(
         | AlterTableType::AtSetOptions
         | AlterTableType::AtResetOptions
         | AlterTableType::AtSetRelOptions
-        | AlterTableType::AtResetRelOptions => (PgLockMode::ShareUpdateExclusive, false),
+        | AlterTableType::AtResetRelOptions
+        | AlterTableType::AtClusterOn
+        | AlterTableType::AtDropCluster => (PgLockMode::ShareUpdateExclusive, false),
         AlterTableType::AtEnableTrig
         | AlterTableType::AtDisableTrig
         | AlterTableType::AtEnableAlwaysTrig

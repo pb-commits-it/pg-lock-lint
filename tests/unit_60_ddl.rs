@@ -82,7 +82,7 @@ const CASES_60: [DdlCase; 60] = [
     DdlCase { id: 55, sql: "REINDEX TABLE CONCURRENTLY users;", expected_rule: None, expected_lock: SUE, rewrites_heap: false, has_recipe: false },
     DdlCase { id: 56, sql: "BEGIN; REINDEX TABLE CONCURRENTLY users; COMMIT;", expected_rule: Some("PGL011"), expected_lock: SUE, rewrites_heap: false, has_recipe: true },
     DdlCase { id: 57, sql: "CLUSTER users USING idx_u_seed;", expected_rule: Some("PGL012"), expected_lock: AE, rewrites_heap: true, has_recipe: true },
-    DdlCase { id: 58, sql: "BEGIN; SET LOCAL lock_timeout = '2s'; ALTER TABLE users CLUSTER ON idx_u_seed; COMMIT;", expected_rule: None, expected_lock: AE, rewrites_heap: false, has_recipe: false },
+    DdlCase { id: 58, sql: "ALTER TABLE users CLUSTER ON idx_u_seed;", expected_rule: None, expected_lock: SUE, rewrites_heap: false, has_recipe: false },
     DdlCase { id: 59, sql: "BEGIN; SET LOCAL lock_timeout = '2s'; ALTER TABLE events ATTACH PARTITION events_2026 FOR VALUES FROM ('2026-01-01') TO ('2027-01-01'); COMMIT;", expected_rule: Some("PGL013"), expected_lock: AE, rewrites_heap: false, has_recipe: true },
     DdlCase { id: 60, sql: "TRUNCATE TABLE users;", expected_rule: Some("PGL014"), expected_lock: AE, rewrites_heap: true, has_recipe: true },
 ];
