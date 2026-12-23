@@ -1,3 +1,10 @@
+pub mod ast_span;
+pub mod catalog;
+pub mod locks;
+
+use crate::ast_span::parse_statements;
+use crate::catalog::{qualify_range_var, CatalogTracker};
+use pg_query::protobuf::node::Node as NodeEnum;
 use std::path::Path;
 
 #[derive(
@@ -28,25 +35,6 @@ pub enum PgLockMode {
     ShareRowExclusive = 6,
     Exclusive = 7,
     AccessExclusive = 8,
-}
-
-impl PgLockMode {
-    pub const fn conflicts_with(self, _held: Self) -> bool {
-        false
-    }
-
-    pub const fn pg_name(self) -> &'static str {
-        match self {
-            Self::AccessShare => "AccessShareLock",
-            Self::RowShare => "RowShareLock",
-            Self::RowExclusive => "RowExclusiveLock",
-            Self::ShareUpdateExclusive => "ShareUpdateExclusiveLock",
-            Self::Share => "ShareLock",
-            Self::ShareRowExclusive => "ShareRowExclusiveLock",
-            Self::Exclusive => "ExclusiveLock",
-            Self::AccessExclusive => "AccessExclusiveLock",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -128,15 +116,96 @@ impl std::fmt::Display for LintError {
 impl std::error::Error for LintError {}
 
 pub fn analyze_sql(
-    _file: &str,
-    _sql: &str,
+    file: &str,
+    sql: &str,
     pg_version: PgVersion,
     _traffic: TrafficProfile,
 ) -> Result<LintReport, LintError> {
+    let parsed = parse_statements(file, sql)?;
+    let mut catalog = CatalogTracker::default();
+    let mut statements = Vec::with_capacity(parsed.len());
+    let mut hazards = Vec::new();
+
+    for stmt in parsed {
+        let mut rel = String::new();
+        let mut max_lock = None;
+        let mut is_new = false;
+
+        match &stmt.node {
+            NodeEnum::TransactionStmt(tx) => catalog.apply_tx_stmt(tx),
+            NodeEnum::VariableSetStmt(vs) => catalog.apply_variable_set(vs),
+            NodeEnum::CreateStmt(cs) => {
+                rel = cs
+                    .relation
+                    .as_ref()
+                    .map(qualify_range_var)
+                    .unwrap_or_default();
+                if !rel.is_empty() {
+                    catalog.register_table(&rel);
+                }
+                max_lock = Some(PgLockMode::AccessExclusive);
+                is_new = true;
+            }
+            NodeEnum::IndexStmt(ix) => {
+                rel = ix
+                    .relation
+                    .as_ref()
+                    .map(qualify_range_var)
+                    .unwrap_or_default();
+                is_new = catalog.is_new_table(&rel);
+                let mode = if ix.concurrent {
+                    PgLockMode::ShareUpdateExclusive
+                } else {
+                    PgLockMode::Share
+                };
+                max_lock = Some(mode);
+                catalog.register_index(&ix.idxname, &rel, ix.unique, ix.concurrent);
+                if !is_new && !ix.concurrent {
+                    hazards.push(StatementHazard {
+                        rule_id: "PGL001",
+                        file: file.to_string(),
+                        statement_sql: stmt.sql.to_string(),
+                        target_relation: rel.clone(),
+                        message: format!(
+                            "CREATE INDEX on `{rel}` without CONCURRENTLY acquires ShareLock and blocks writes"
+                        ),
+                        max_lock: mode,
+                        rewrites_heap: false,
+                        lock_timeout_set: catalog.lock_timeout_active(),
+                        simulated_blocked_queries: 0,
+                        safe_recipe_sql: Vec::new(),
+                        span: stmt.span,
+                    });
+                }
+            }
+            NodeEnum::AlterTableStmt(at) => {
+                rel = at
+                    .relation
+                    .as_ref()
+                    .map(qualify_range_var)
+                    .unwrap_or_default();
+                is_new = catalog.is_new_table(&rel);
+                max_lock = Some(PgLockMode::AccessExclusive);
+            }
+            _ => {}
+        }
+
+        statements.push(StatementLockObservation {
+            statement_sql: stmt.sql.to_string(),
+            target_relation: rel,
+            max_lock,
+            rewrites_heap: false,
+            lock_timeout_set: catalog.lock_timeout_active(),
+            in_transaction: catalog.in_tx(),
+            is_new_table: is_new,
+            span: Some(stmt.span),
+        });
+    }
+
     Ok(LintReport {
         pg_version: Some(pg_version),
-        statements: Vec::new(),
-        hazards: Vec::new(),
+        statements,
+        hazards,
     })
 }
 
