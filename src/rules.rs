@@ -2,6 +2,7 @@ use crate::ast_span::{parse_statements, ParsedStatement};
 use crate::catalog::{rel_ident, CatalogTracker};
 use crate::expr_types::parse_col_type;
 use crate::ident::RelIdent;
+use crate::queue_sim::estimate_hazard_blocked_queries;
 use crate::recipes_maint::{
     recipe_cluster_metadata_only, recipe_create_index_concurrently, recipe_truncate_batched_delete,
 };
@@ -47,7 +48,7 @@ fn eval_stmt(
     file: &str,
     stmt: &ParsedStatement<'_>,
     _pg_version: PgVersion,
-    _traffic: TrafficProfile,
+    traffic: TrafficProfile,
     catalog: &mut CatalogTracker,
     statements: &mut Vec<StatementLockObservation>,
     hazards: &mut Vec<StatementHazard>,
@@ -56,8 +57,10 @@ fn eval_stmt(
     let mut max_lock = None;
     let mut rewrites_heap = false;
     let mut is_new = false;
-    let timeout_set = catalog.lock_timeout_active();
+    let timeout_ms = catalog.lock_timeout_ms();
+    let timeout_set = timeout_ms.is_some();
     let in_tx = catalog.in_tx();
+    let prev_hazards = hazards.len();
 
     match &stmt.node {
         NodeEnum::TransactionStmt(tx) => catalog.apply_tx_stmt(tx),
@@ -222,6 +225,11 @@ fn eval_stmt(
             }
         }
         _ => {}
+    }
+
+    for h in &mut hazards[prev_hazards..] {
+        h.simulated_blocked_queries =
+            estimate_hazard_blocked_queries(h.max_lock, h.rewrites_heap, timeout_ms, traffic);
     }
 
     statements.push(StatementLockObservation {

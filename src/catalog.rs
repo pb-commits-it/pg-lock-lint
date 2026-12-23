@@ -10,9 +10,9 @@ use std::collections::{HashMap, HashSet};
 pub struct CatalogTracker {
     pub implicit_tx_wrapper: bool,
     pub explicit_in_tx: bool,
-    session_lock_timeout: bool,
-    saved_session_lock_timeout: Option<bool>,
-    local_lock_timeout: Option<bool>,
+    session_lock_timeout_ms: Option<u64>,
+    saved_session_lock_timeout_ms: Option<Option<u64>>,
+    local_lock_timeout_ms: Option<Option<u64>>,
     session_tz_utc: bool,
     saved_session_tz_utc: Option<bool>,
     local_tz_utc: Option<bool>,
@@ -31,13 +31,13 @@ pub struct CatalogTracker {
 impl CatalogTracker {
     pub fn finish_migration_file(&mut self, next_implicit_tx: bool) {
         self.implicit_tx_wrapper = next_implicit_tx;
-        (
-            self.explicit_in_tx,
-            self.session_lock_timeout,
-            self.session_tz_utc,
-        ) = (false, false, false);
-        (self.saved_session_lock_timeout, self.saved_session_tz_utc) = (None, None);
-        (self.local_lock_timeout, self.local_tz_utc) = (None, None);
+        self.explicit_in_tx = false;
+        self.session_lock_timeout_ms = None;
+        self.saved_session_lock_timeout_ms = None;
+        self.local_lock_timeout_ms = None;
+        self.session_tz_utc = false;
+        self.saved_session_tz_utc = None;
+        self.local_tz_utc = None;
         self.new_tables.clear();
         self.tx_created_tables.clear();
     }
@@ -46,13 +46,17 @@ impl CatalogTracker {
         self.implicit_tx_wrapper || self.explicit_in_tx
     }
 
-    pub fn lock_timeout_active(&self) -> bool {
+    pub fn lock_timeout_ms(&self) -> Option<u64> {
         if self.in_tx() {
-            if let Some(loc) = self.local_lock_timeout {
+            if let Some(loc) = self.local_lock_timeout_ms {
                 return loc;
             }
         }
-        self.session_lock_timeout
+        self.session_lock_timeout_ms
+    }
+
+    pub fn lock_timeout_active(&self) -> bool {
+        self.lock_timeout_ms().is_some()
     }
 
     pub fn tz_is_utc(&self) -> bool {
@@ -178,7 +182,7 @@ impl CatalogTracker {
         match TransactionStmtKind::try_from(stmt.kind).unwrap_or(TransactionStmtKind::Undefined) {
             TransactionStmtKind::TransStmtBegin | TransactionStmtKind::TransStmtStart => {
                 if !self.explicit_in_tx {
-                    self.saved_session_lock_timeout = Some(self.session_lock_timeout);
+                    self.saved_session_lock_timeout_ms = Some(self.session_lock_timeout_ms);
                     self.saved_session_tz_utc = Some(self.session_tz_utc);
                 }
                 self.explicit_in_tx = true;
@@ -186,25 +190,28 @@ impl CatalogTracker {
             TransactionStmtKind::TransStmtCommit => {
                 (
                     self.explicit_in_tx,
-                    self.local_lock_timeout,
+                    self.local_lock_timeout_ms,
                     self.local_tz_utc,
                 ) = (false, None, None);
-                (self.saved_session_lock_timeout, self.saved_session_tz_utc) = (None, None);
+                (
+                    self.saved_session_lock_timeout_ms,
+                    self.saved_session_tz_utc,
+                ) = (None, None);
                 self.tx_created_tables.clear();
             }
             TransactionStmtKind::TransStmtRollback => {
                 for t in self.tx_created_tables.drain() {
                     self.new_tables.remove(&t);
                 }
-                if let Some(p) = self.saved_session_lock_timeout.take() {
-                    self.session_lock_timeout = p;
+                if let Some(p) = self.saved_session_lock_timeout_ms.take() {
+                    self.session_lock_timeout_ms = p;
                 }
                 if let Some(p) = self.saved_session_tz_utc.take() {
                     self.session_tz_utc = p;
                 }
                 (
                     self.explicit_in_tx,
-                    self.local_lock_timeout,
+                    self.local_lock_timeout_ms,
                     self.local_tz_utc,
                 ) = (false, None, None);
             }
@@ -218,8 +225,9 @@ impl CatalogTracker {
         let in_tx = self.in_tx();
         match kind {
             VariableSetKind::VarResetAll => {
-                (self.session_lock_timeout, self.session_tz_utc) = (false, false);
-                self.local_lock_timeout = in_tx.then_some(false);
+                self.session_lock_timeout_ms = None;
+                self.session_tz_utc = false;
+                self.local_lock_timeout_ms = in_tx.then_some(None);
                 self.local_tz_utc = in_tx.then_some(false);
             }
             VariableSetKind::VarReset | VariableSetKind::VarSetDefault => {
@@ -227,9 +235,9 @@ impl CatalogTracker {
                     update_guc(
                         in_tx,
                         stmt.is_local,
-                        false,
-                        &mut self.session_lock_timeout,
-                        &mut self.local_lock_timeout,
+                        None,
+                        &mut self.session_lock_timeout_ms,
+                        &mut self.local_lock_timeout_ms,
                     );
                 } else if name == "timezone" {
                     update_guc(
@@ -247,9 +255,9 @@ impl CatalogTracker {
                     update_guc(
                         in_tx,
                         stmt.is_local,
-                        is_nonzero_timeout(&val),
-                        &mut self.session_lock_timeout,
-                        &mut self.local_lock_timeout,
+                        parse_timeout_ms(&val),
+                        &mut self.session_lock_timeout_ms,
+                        &mut self.local_lock_timeout_ms,
                     );
                 } else if name == "timezone" {
                     let utc = matches!(
@@ -270,7 +278,7 @@ impl CatalogTracker {
     }
 }
 
-fn update_guc(in_tx: bool, is_local: bool, val: bool, sess: &mut bool, loc: &mut Option<bool>) {
+fn update_guc<T: Copy>(in_tx: bool, is_local: bool, val: T, sess: &mut T, loc: &mut Option<T>) {
     if !is_local {
         *sess = val;
     }
@@ -301,11 +309,28 @@ fn extract_first_arg_string(stmt: &VariableSetStmt) -> String {
     }
 }
 
-fn is_nonzero_timeout(raw: &str) -> bool {
-    let d: String = raw
-        .trim()
+fn parse_timeout_ms(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    let num_str: String = trimmed
         .chars()
         .take_while(|c| c.is_ascii_digit() || *c == '.')
         .collect();
-    !d.is_empty() && d.parse::<f64>().is_ok_and(|v| v > 0.0)
+    if num_str.is_empty() {
+        return None;
+    }
+    let val: f64 = num_str.parse().ok()?;
+    if !val.is_finite() || val <= 0.0 {
+        return None;
+    }
+    let unit = trimmed[num_str.len()..].trim().to_ascii_lowercase();
+    let mult = match unit.as_str() {
+        "" | "ms" => 1.0,
+        "us" => 0.001,
+        "s" => 1_000.0,
+        "min" => 60_000.0,
+        "h" => 3_600_000.0,
+        "d" => 86_400_000.0,
+        _ => 1.0,
+    };
+    Some((val * mult).ceil().max(1.0) as u64)
 }

@@ -5,6 +5,7 @@ pub mod ident;
 pub mod loader;
 mod loader_dialects;
 pub mod locks;
+pub mod queue_sim;
 pub mod recipes;
 mod recipes_maint;
 pub mod rules;
