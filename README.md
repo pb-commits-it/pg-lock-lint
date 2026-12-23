@@ -39,15 +39,15 @@ Tables created earlier in the same migration file are tracked in `CatalogTracker
 
 ## Measured Results
 
-All measurements were recorded on an `AMD Ryzen 7 9700X 8-Core Processor` (CPU only; GPU: not measured). Across the `60`-case live matrix, `57` fixtures compare `pg_locks` and `pg_class.relfilenode` directly (`52` inside `BEGIN ... ROLLBACK` and `5` non-transactional `CONCURRENTLY` / `VACUUM` fixtures via 2-session probes), the `3` illegal in-transaction `CONCURRENTLY` fixtures (`5`, `10`, `56`) assert live `SQLSTATE 25001` rejection, and fixture `36` sets `TimeZone = 'Asia/Kolkata'` in PostgreSQL to confirm the non-UTC `timestamp -> timestamptz` heap rewrite predicted when `UTC` is unproven.
+All measurements were recorded on an `AMD Ryzen 7 9700X 8-Core Processor` under concurrent host load (`loadavg 76.92` across `16` hardware threads; CPU only; GPU: not measured). Across the `60`-case live matrix, `57` fixtures compare `pg_locks` and `pg_class.relfilenode` directly (`50` inside `BEGIN ... ROLLBACK` and `7` non-transactional `CONCURRENTLY` / `VACUUM` fixtures via 2-session probes), the `3` illegal in-transaction `CONCURRENTLY` fixtures (`5`, `10`, `56`) assert live `SQLSTATE 25001` rejection, and fixture `36` sets `TimeZone = 'Asia/Kolkata'` in PostgreSQL to confirm the non-UTC `timestamp -> timestamptz` heap rewrite predicted when `UTC` is unproven.
 
 | Benchmark / Verification Suite | Method & Sample Size | Measured Result |
 |---|---|---|
-| Live PostgreSQL `14.25` empirical matrix | `60` DDL shapes vs `pg_locks` + `pg_class.relfilenode` | **`60 / 60` matched** (`0` discrepancies, `1.22 s`) |
-| Live PostgreSQL `15.20` empirical matrix | `60` DDL shapes vs `pg_locks` + `pg_class.relfilenode` | **`60 / 60` matched** (`0` discrepancies, `1.08 s`) |
-| Live PostgreSQL `16.16` empirical matrix | `60` DDL shapes vs `pg_locks` + `pg_class.relfilenode` | **`60 / 60` matched** (`0` discrepancies, `2.07 s`) |
-| Live PostgreSQL `17.12` empirical matrix | `60` DDL shapes vs `pg_locks` + `pg_class.relfilenode` | **`60 / 60` matched** (`0` discrepancies, `0.99 s`) |
-| End-to-end CLI + SARIF v2.1.0 pass | `61` `.sql` files (`60` DDL cases), release binary, `n = 200` runs | **`8.71 ms` p50** (`8.12 ms` min · `9.32 ms` p95 · `10.83 ms` max) |
+| Live PostgreSQL `14.25` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `8.21 s`) |
+| Live PostgreSQL `15.20` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `8.40 s`) |
+| Live PostgreSQL `16.16` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `4.55 s`) |
+| Live PostgreSQL `17.12` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `3.97 s`) |
+| End-to-end CLI + SARIF v2.1.0 pass | `61` `.sql` files (`60` DDL cases), release binary, `n = 200` (`loadavg 76.9`) | **`15.48 ms` p50** (`4.89 ms` min · `54.59 ms` p95 · `96.74 ms` max) |
 | `ProcSleep` queue pileup (`500` read RPS + `120` write RPS, `1.5 s` reader) | Discrete-event simulation (`tests/queue_pileup.rs`) | **`930` stalled** (no timeout) vs **`31`** (`50 ms` timeout) vs **`0`** (`CONCURRENTLY`) |
 
 ## What Did Not Work & Empirical Calibration
