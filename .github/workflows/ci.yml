@@ -6,10 +6,9 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    env:
-      DOCS_RS: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: dpkg -s libclang-dev >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y --no-install-recommends libclang-dev)
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: 1.85.0

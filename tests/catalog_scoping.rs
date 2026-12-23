@@ -166,3 +166,41 @@ fn multi_statement_utf8_spans_and_nul_rejection() {
     );
     assert!(matches!(nul_err, Err(LintError::Parse { .. })));
 }
+
+#[test]
+fn cargo_config_sets_docs_rs_and_ci_installs_libclang() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cargo_cfg = std::fs::read_to_string(root.join(".cargo/config.toml"))
+        .expect(".cargo/config.toml must exist for clean-clone portability");
+    assert!(cargo_cfg.contains("DOCS_RS = \"1\""));
+    let ci =
+        std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("ci.yml must exist");
+    assert!(ci.contains("libclang-dev"));
+}
+
+#[test]
+fn quoted_case_sensitive_identifiers_do_not_collide_in_catalog() {
+    let sql = "CREATE TABLE \"Users\" (id int, \"Order\" text);\n\
+               CREATE INDEX idx_lower ON users (id);\n\
+               CREATE INDEX idx_exact ON \"Users\" (\"Order\");\n";
+    let rep = analyze_sql(
+        "007_case.sql",
+        sql,
+        PgVersion::V17,
+        TrafficProfile::default(),
+    )
+    .expect("valid SQL");
+    assert_eq!(
+        rep.hazards.len(),
+        1,
+        "unquoted `users` must not collide with newly created quoted `\"Users\"`"
+    );
+    assert_eq!(rep.hazards[0].target_relation, "users");
+    assert_eq!(rep.statements[0].target_relation, "\"Users\"");
+    assert!(rep.statements[2].is_new_table);
+
+    assert_eq!(pg_lock_lint::ident::quote_ident("plain_col"), "plain_col");
+    assert_eq!(pg_lock_lint::ident::quote_ident("Users"), "\"Users\"");
+    assert_eq!(pg_lock_lint::ident::quote_ident("order"), "\"order\"");
+    assert_eq!(pg_lock_lint::ident::quote_ident("a\"b"), "\"a\"\"b\"");
+}

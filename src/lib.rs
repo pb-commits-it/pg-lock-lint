@@ -1,9 +1,10 @@
 pub mod ast_span;
 pub mod catalog;
+pub mod ident;
 pub mod locks;
 
 use crate::ast_span::parse_statements;
-use crate::catalog::{qualify_range_var, CatalogTracker};
+use crate::catalog::{rel_ident, CatalogTracker};
 use pg_query::protobuf::node::Node as NodeEnum;
 use std::path::Path;
 
@@ -127,7 +128,7 @@ pub fn analyze_sql(
     let mut hazards = Vec::new();
 
     for stmt in parsed {
-        let mut rel = String::new();
+        let mut rel_disp = String::new();
         let mut max_lock = None;
         let mut is_new = false;
 
@@ -135,39 +136,39 @@ pub fn analyze_sql(
             NodeEnum::TransactionStmt(tx) => catalog.apply_tx_stmt(tx),
             NodeEnum::VariableSetStmt(vs) => catalog.apply_variable_set(vs),
             NodeEnum::CreateStmt(cs) => {
-                rel = cs
-                    .relation
-                    .as_ref()
-                    .map(qualify_range_var)
-                    .unwrap_or_default();
-                if !rel.is_empty() {
-                    catalog.register_table(&rel);
+                if let Some(rv) = &cs.relation {
+                    let ri = rel_ident(rv);
+                    catalog.register_table(&ri.canonical_key());
+                    rel_disp = ri.display_unquoted_or_quoted();
                 }
                 max_lock = Some(PgLockMode::AccessExclusive);
                 is_new = true;
             }
             NodeEnum::IndexStmt(ix) => {
-                rel = ix
+                let (rkey, rdisp) = ix
                     .relation
                     .as_ref()
-                    .map(qualify_range_var)
+                    .map(|rv| {
+                        let ri = rel_ident(rv);
+                        (ri.canonical_key(), ri.display_unquoted_or_quoted())
+                    })
                     .unwrap_or_default();
-                is_new = catalog.is_new_table(&rel);
+                is_new = catalog.is_new_table(&rkey);
                 let mode = if ix.concurrent {
                     PgLockMode::ShareUpdateExclusive
                 } else {
                     PgLockMode::Share
                 };
                 max_lock = Some(mode);
-                catalog.register_index(&ix.idxname, &rel, ix.unique, ix.concurrent);
+                catalog.register_index(&ix.idxname, &rkey);
                 if !is_new && !ix.concurrent {
                     hazards.push(StatementHazard {
                         rule_id: "PGL001",
                         file: file.to_string(),
                         statement_sql: stmt.sql.to_string(),
-                        target_relation: rel.clone(),
+                        target_relation: rdisp.clone(),
                         message: format!(
-                            "CREATE INDEX on `{rel}` without CONCURRENTLY acquires ShareLock and blocks writes"
+                            "CREATE INDEX on `{rdisp}` without CONCURRENTLY acquires ShareLock and blocks writes"
                         ),
                         max_lock: mode,
                         rewrites_heap: false,
@@ -177,14 +178,14 @@ pub fn analyze_sql(
                         span: stmt.span,
                     });
                 }
+                rel_disp = rdisp;
             }
             NodeEnum::AlterTableStmt(at) => {
-                rel = at
-                    .relation
-                    .as_ref()
-                    .map(qualify_range_var)
-                    .unwrap_or_default();
-                is_new = catalog.is_new_table(&rel);
+                if let Some(rv) = &at.relation {
+                    let ri = rel_ident(rv);
+                    is_new = catalog.is_new_table(&ri.canonical_key());
+                    rel_disp = ri.display_unquoted_or_quoted();
+                }
                 max_lock = Some(PgLockMode::AccessExclusive);
             }
             _ => {}
@@ -192,7 +193,7 @@ pub fn analyze_sql(
 
         statements.push(StatementLockObservation {
             statement_sql: stmt.sql.to_string(),
-            target_relation: rel,
+            target_relation: rel_disp,
             max_lock,
             rewrites_heap: false,
             lock_timeout_set: catalog.lock_timeout_active(),
