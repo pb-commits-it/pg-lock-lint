@@ -1,3 +1,4 @@
+use crate::expr_types::ColType;
 use crate::ident::RelIdent;
 use pg_query::protobuf::{
     a_const::Val, node::Node as NodeEnum, AConst, RangeVar, TransactionStmt, TransactionStmtKind,
@@ -18,6 +19,8 @@ pub struct CatalogTracker {
     new_tables: HashSet<String>,
     tx_created_tables: HashSet<String>,
     index_to_table: HashMap<String, String>,
+    column_types: HashMap<(String, String), ColType>,
+    partition_keys: HashMap<String, Vec<String>>,
     unvalidated_not_null_checks: HashMap<(String, String), String>,
     validated_not_null_cols: HashMap<String, HashSet<String>>,
     unvalidated_check_cols: HashMap<(String, String), HashSet<String>>,
@@ -26,11 +29,17 @@ pub struct CatalogTracker {
 }
 
 impl CatalogTracker {
-    pub fn with_implicit_tx(implicit_tx_wrapper: bool) -> Self {
-        Self {
-            implicit_tx_wrapper,
-            ..Self::default()
-        }
+    pub fn finish_migration_file(&mut self, next_implicit_tx: bool) {
+        self.implicit_tx_wrapper = next_implicit_tx;
+        (
+            self.explicit_in_tx,
+            self.session_lock_timeout,
+            self.session_tz_utc,
+        ) = (false, false, false);
+        (self.saved_session_lock_timeout, self.saved_session_tz_utc) = (None, None);
+        (self.local_lock_timeout, self.local_tz_utc) = (None, None);
+        self.new_tables.clear();
+        self.tx_created_tables.clear();
     }
 
     pub fn in_tx(&self) -> bool {
@@ -64,6 +73,26 @@ impl CatalogTracker {
 
     pub fn is_new_table(&self, rel_key: &str) -> bool {
         self.new_tables.contains(rel_key)
+    }
+
+    pub fn set_column_type(&mut self, rel_key: &str, col: &str, ty: ColType) {
+        self.column_types
+            .insert((rel_key.to_string(), col.to_string()), ty);
+    }
+
+    pub fn column_type(&self, rel_key: &str, col: &str) -> Option<&ColType> {
+        self.column_types
+            .get(&(rel_key.to_string(), col.to_string()))
+    }
+
+    pub fn set_partition_keys(&mut self, rel_key: &str, keys: Vec<String>) {
+        if !keys.is_empty() {
+            self.partition_keys.insert(rel_key.to_string(), keys);
+        }
+    }
+
+    pub fn partition_keys(&self, rel_key: &str) -> Option<&[String]> {
+        self.partition_keys.get(rel_key).map(Vec::as_slice)
     }
 
     pub fn register_index(&mut self, idx_key: &str, rel_key: &str) {
@@ -130,12 +159,19 @@ impl CatalogTracker {
             .is_some_and(|c| c.contains(col))
     }
 
-    pub fn register_fk_reference(&mut self, parent_key: &str) {
-        self.referenced_tables.insert(parent_key.to_string());
+    pub fn has_validated_partition_check(
+        &self,
+        child_key: &str,
+        parent_keys: Option<&[String]>,
+    ) -> bool {
+        let Some(vcols) = self.validated_check_cols.get(child_key) else {
+            return false;
+        };
+        parent_keys.is_some_and(|pk| !pk.is_empty() && pk.iter().all(|k| vcols.contains(k)))
     }
 
-    pub fn is_referenced_table(&self, rel_key: &str) -> bool {
-        self.referenced_tables.contains(rel_key)
+    pub fn register_fk_reference(&mut self, parent_key: &str) {
+        self.referenced_tables.insert(parent_key.to_string());
     }
 
     pub fn apply_tx_stmt(&mut self, stmt: &TransactionStmt) {

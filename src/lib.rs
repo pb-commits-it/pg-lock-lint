@@ -1,11 +1,21 @@
 pub mod ast_span;
 pub mod catalog;
+pub mod expr_types;
 pub mod ident;
+pub mod loader;
+mod loader_dialects;
 pub mod locks;
+pub mod recipes;
+mod recipes_maint;
+pub mod rules;
+mod rules_add_col;
+mod rules_alter;
+mod rules_constraints;
+mod rules_maint;
 
-use crate::ast_span::parse_statements;
-use crate::catalog::{rel_ident, CatalogTracker};
-use pg_query::protobuf::node::Node as NodeEnum;
+use crate::catalog::CatalogTracker;
+use crate::loader::load_migration_inputs;
+use crate::rules::analyze_sql_with_catalog;
 use std::path::Path;
 
 #[derive(
@@ -90,11 +100,18 @@ pub struct StatementLockObservation {
     pub span: Option<SourceSpan>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct FileDiagnostic {
+    pub file: String,
+    pub message: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct LintReport {
     pub pg_version: Option<PgVersion>,
     pub statements: Vec<StatementLockObservation>,
     pub hazards: Vec<StatementHazard>,
+    pub parse_errors: Vec<FileDiagnostic>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,104 +137,55 @@ pub fn analyze_sql(
     file: &str,
     sql: &str,
     pg_version: PgVersion,
-    _traffic: TrafficProfile,
+    traffic: TrafficProfile,
 ) -> Result<LintReport, LintError> {
-    let parsed = parse_statements(file, sql)?;
     let mut catalog = CatalogTracker::default();
-    let mut statements = Vec::with_capacity(parsed.len());
+    analyze_sql_with_catalog(file, sql, pg_version, traffic, &mut catalog)
+}
+
+pub fn analyze_migrations(
+    paths: &[&Path],
+    pg_version: PgVersion,
+    traffic: TrafficProfile,
+) -> Result<LintReport, LintError> {
+    let loaded = load_migration_inputs(paths)?;
+    let mut catalog = CatalogTracker::default();
+    let mut statements = Vec::new();
     let mut hazards = Vec::new();
+    let mut parse_errors = Vec::new();
 
-    for stmt in parsed {
-        let mut rel_disp = String::new();
-        let mut max_lock = None;
-        let mut is_new = false;
-
-        match &stmt.node {
-            NodeEnum::TransactionStmt(tx) => catalog.apply_tx_stmt(tx),
-            NodeEnum::VariableSetStmt(vs) => catalog.apply_variable_set(vs),
-            NodeEnum::CreateStmt(cs) => {
-                if let Some(rv) = &cs.relation {
-                    let ri = rel_ident(rv);
-                    catalog.register_table(&ri.canonical_key());
-                    rel_disp = ri.display_unquoted_or_quoted();
+    for mig in loaded {
+        catalog.finish_migration_file(mig.implicit_tx);
+        match mig.sql {
+            Ok(sql) => match analyze_sql_with_catalog(
+                &mig.display_path,
+                &sql,
+                pg_version,
+                traffic,
+                &mut catalog,
+            ) {
+                Ok(rep) => {
+                    statements.extend(rep.statements);
+                    hazards.extend(rep.hazards);
                 }
-                max_lock = Some(PgLockMode::AccessExclusive);
-                is_new = true;
-            }
-            NodeEnum::IndexStmt(ix) => {
-                let (rkey, rdisp) = ix
-                    .relation
-                    .as_ref()
-                    .map(|rv| {
-                        let ri = rel_ident(rv);
-                        (ri.canonical_key(), ri.display_unquoted_or_quoted())
-                    })
-                    .unwrap_or_default();
-                is_new = catalog.is_new_table(&rkey);
-                let mode = if ix.concurrent {
-                    PgLockMode::ShareUpdateExclusive
-                } else {
-                    PgLockMode::Share
-                };
-                max_lock = Some(mode);
-                catalog.register_index(&ix.idxname, &rkey);
-                if !is_new && !ix.concurrent {
-                    hazards.push(StatementHazard {
-                        rule_id: "PGL001",
-                        file: file.to_string(),
-                        statement_sql: stmt.sql.to_string(),
-                        target_relation: rdisp.clone(),
-                        message: format!(
-                            "CREATE INDEX on `{rdisp}` without CONCURRENTLY acquires ShareLock and blocks writes"
-                        ),
-                        max_lock: mode,
-                        rewrites_heap: false,
-                        lock_timeout_set: catalog.lock_timeout_active(),
-                        simulated_blocked_queries: 0,
-                        safe_recipe_sql: Vec::new(),
-                        span: stmt.span,
-                    });
+                Err(LintError::Parse { file, message }) => {
+                    parse_errors.push(FileDiagnostic { file, message });
                 }
-                rel_disp = rdisp;
+                Err(other) => return Err(other),
+            },
+            Err(message) => {
+                parse_errors.push(FileDiagnostic {
+                    file: mig.display_path,
+                    message,
+                });
             }
-            NodeEnum::AlterTableStmt(at) => {
-                if let Some(rv) = &at.relation {
-                    let ri = rel_ident(rv);
-                    is_new = catalog.is_new_table(&ri.canonical_key());
-                    rel_disp = ri.display_unquoted_or_quoted();
-                }
-                max_lock = Some(PgLockMode::AccessExclusive);
-            }
-            _ => {}
         }
-
-        statements.push(StatementLockObservation {
-            statement_sql: stmt.sql.to_string(),
-            target_relation: rel_disp,
-            max_lock,
-            rewrites_heap: false,
-            lock_timeout_set: catalog.lock_timeout_active(),
-            in_transaction: catalog.in_tx(),
-            is_new_table: is_new,
-            span: Some(stmt.span),
-        });
     }
 
     Ok(LintReport {
         pg_version: Some(pg_version),
         statements,
         hazards,
-    })
-}
-
-pub fn analyze_migrations(
-    _paths: &[&Path],
-    pg_version: PgVersion,
-    _traffic: TrafficProfile,
-) -> Result<LintReport, LintError> {
-    Ok(LintReport {
-        pg_version: Some(pg_version),
-        statements: Vec::new(),
-        hazards: Vec::new(),
+        parse_errors,
     })
 }
