@@ -202,5 +202,22 @@ fn quoted_case_sensitive_identifiers_do_not_collide_in_catalog() {
     assert_eq!(pg_lock_lint::ident::quote_ident("plain_col"), "plain_col");
     assert_eq!(pg_lock_lint::ident::quote_ident("Users"), "\"Users\"");
     assert_eq!(pg_lock_lint::ident::quote_ident("order"), "\"order\"");
+    assert_eq!(
+        pg_lock_lint::ident::quote_ident("current_user"),
+        "\"current_user\""
+    );
+    assert_eq!(
+        pg_lock_lint::ident::quote_ident("current_date"),
+        "\"current_date\""
+    );
+    assert_eq!(
+        pg_lock_lint::ident::quote_ident("system_user"),
+        "\"system_user\""
+    );
+    assert_eq!(pg_lock_lint::ident::quote_ident("left"), "\"left\"");
+    assert_eq!(
+        pg_lock_lint::ident::quote_ident("concurrently"),
+        "\"concurrently\""
+    );
     assert_eq!(pg_lock_lint::ident::quote_ident("a\"b"), "\"a\"\"b\"");
 }

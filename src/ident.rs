@@ -1,4 +1,4 @@
-use pg_query::protobuf::RangeVar;
+use pg_query::protobuf::{KeywordKind, RangeVar};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RelIdent {
@@ -28,7 +28,7 @@ impl RelIdent {
 
     pub fn canonical_key(&self) -> String {
         match &self.schema {
-            Some(s) => format!("{}\x1f{}", s, self.name),
+            Some(s) => format!("{s}\x1f{}", self.name),
             None => self.name.clone(),
         }
     }
@@ -120,78 +120,15 @@ fn is_safe_bare_ident(s: &str) -> bool {
     {
         return false;
     }
-    !matches!(
-        s,
-        "all"
-            | "analyse"
-            | "analyze"
-            | "and"
-            | "any"
-            | "array"
-            | "as"
-            | "asc"
-            | "both"
-            | "case"
-            | "cast"
-            | "check"
-            | "collate"
-            | "column"
-            | "constraint"
-            | "create"
-            | "default"
-            | "deferrable"
-            | "desc"
-            | "distinct"
-            | "do"
-            | "else"
-            | "end"
-            | "except"
-            | "false"
-            | "fetch"
-            | "for"
-            | "foreign"
-            | "from"
-            | "grant"
-            | "group"
-            | "having"
-            | "in"
-            | "index"
-            | "initially"
-            | "intersect"
-            | "into"
-            | "leading"
-            | "limit"
-            | "localtime"
-            | "localtimestamp"
-            | "not"
-            | "null"
-            | "offset"
-            | "on"
-            | "only"
-            | "or"
-            | "order"
-            | "placing"
-            | "primary"
-            | "references"
-            | "returning"
-            | "select"
-            | "session_user"
-            | "some"
-            | "symmetric"
-            | "table"
-            | "then"
-            | "to"
-            | "trailing"
-            | "true"
-            | "union"
-            | "unique"
-            | "user"
-            | "using"
-            | "variadic"
-            | "when"
-            | "where"
-            | "window"
-            | "with"
+    let Ok(scanned) = pg_query::scan(s) else {
+        return false;
+    };
+    if scanned.tokens.len() != 1 {
+        return false;
+    }
+    matches!(
+        KeywordKind::try_from(scanned.tokens[0].keyword_kind),
+        Ok(KeywordKind::NoKeyword | KeywordKind::UnreservedKeyword)
     )
 }
 
