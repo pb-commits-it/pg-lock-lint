@@ -2,7 +2,7 @@
 
 Static PostgreSQL 14–17 DDL lock classifier, heap-rewrite detector, and `ProcSleep` wait-queue simulator that synthesizes multi-step zero-downtime SQL migrations.
 
-`pg-lock-lint` parses raw `.sql`, `sqlx`, `Goose`, `Prisma`, and `Alembic` migrations using PostgreSQL's own C parser (`libpg_query` 17.7), tracks transaction state (`BEGIN`/`COMMIT`/`ROLLBACK`, `SET [LOCAL] lock_timeout`, `SET [LOCAL] timezone`, newly created tables, and pre-validated `CHECK` constraints), simulates FIFO head-of-line read/write blocking, and emits text, JSON, GitHub PR Markdown, or OASIS SARIF v2.1.0 output with parseable replacement SQL.
+`pg-lock-lint` (`v0.1.0`) parses raw `.sql`, `sqlx`, `Goose`, `Prisma`, and `Alembic` migrations using PostgreSQL's own C parser (`libpg_query` 17.7), tracks transaction state (`BEGIN`/`COMMIT`/`ROLLBACK`, `SET [LOCAL] lock_timeout`, `SET [LOCAL] timezone`, newly created tables, and pre-validated `CHECK` constraints), simulates FIFO head-of-line read/write blocking, and emits text, JSON, GitHub PR Markdown, or OASIS SARIF v2.1.0 output with parseable replacement SQL.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/pg-lock-lint-plate-dark.svg">
@@ -48,7 +48,7 @@ All measurements were recorded on an `AMD Ryzen 7 9700X 8-Core Processor` (`16` 
 | Live PostgreSQL `16.16` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `0.90 s`) |
 | Live PostgreSQL `17.12` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `0.61 s`) |
 | End-to-end CLI + SARIF v2.1.0 pass | `61` `.sql` files (`60` DDL cases), release binary, `n = 200` (`loadavg 7.38`) | **`2.87 ms` p50** (`2.67 ms` min · `3.52 ms` p95 · `4.58 ms` max) |
-| `ProcSleep` queue pileup (`500` read RPS + `120` write RPS, `1.5 s` reader) | Discrete-event simulation (`tests/queue_pileup.rs`) | **`930` stalled** (no timeout) vs **`31`** (`50 ms` timeout) vs **`0`** (`CONCURRENTLY`) |
+| `ProcSleep` queue pileup (`500` read RPS + `120` write RPS, `1.5 s` reader) | Discrete-event simulation (`tests/queue_pileup.rs`) | **`930` stalled** (no timeout) vs **`60` writes** (`500 ms` sync `CREATE INDEX`, `0` reads) vs **`31`** (`50 ms` timeout) vs **`0`** (`CONCURRENTLY`) |
 
 ## What Did Not Work & Empirical Calibration
 
