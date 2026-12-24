@@ -41,7 +41,7 @@
   <rect x="44" y="112" width="408" height="70" fill="#102247" stroke="#284378"/>
   <text x="58" y="137" class="sans" font-size="13" font-weight="600">1. Dialect Migration Loaders</text>
   <text x="58" y="153" class="mono muted" font-size="10.5">raw .sql · sqlx · Goose · Prisma · Alembic</text>
-  <text x="58" y="167" class="mono muted" font-size="10.5">&lt;= 16 MiB pre-read cap · no-symlink walk</text>
+  <text x="58" y="167" class="mono muted" font-size="10.5">bounded pre-read cap · no-symlink walk</text>
 
   <line x1="248" y1="182" x2="248" y2="194" stroke="#7BA7FF" stroke-width="1.5"/>
   <polygon points="244,190 252,190 248,195" fill="#7BA7FF"/>
@@ -56,7 +56,7 @@
   <polygon points="244,273 252,273 248,278" fill="#7BA7FF"/>
 
   <rect x="44" y="278" width="408" height="70" fill="#102247" stroke="#284378"/>
-  <text x="58" y="303" class="sans" font-size="13" font-weight="600">3. In-Transaction Catalog &amp; 8x8 Lock Matrix</text>
+  <text x="58" y="303" class="sans" font-size="13" font-weight="600">3. In-Transaction Catalog &amp; Lock Matrix</text>
   <text x="58" y="319" class="mono muted" font-size="10.5">lock.c conflictTab · SET [LOCAL] lock_timeout · TimeZone</text>
   <text x="58" y="333" class="mono muted" font-size="10.5">new-table exemption · validated CHECK bypass</text>
 
@@ -104,7 +104,7 @@
   <text x="678" y="206" text-anchor="end" class="sans" font-size="12" font-weight="600">CREATE INDEX (sync 500 ms)</text>
   <text x="678" y="221" text-anchor="end" class="mono muted" font-size="10">ShareLock (reads pass)</text>
   <rect x="688" y="193" width="22" height="28" fill="#4D82F3"/>
-  <text x="718" y="212" class="mono cyano" font-size="12" font-weight="600">60 DML (0 SELECT)</text>
+  <text x="718" y="212" class="mono cyano" font-size="12" font-weight="600">60 writes (0 reads)</text>
 
   <!-- Bar 3: lock_timeout = '50ms' = 31 -->
   <text x="678" y="258" text-anchor="end" class="sans" font-size="12" font-weight="600">lock_timeout = '50ms'</text>
@@ -120,27 +120,27 @@
 
   <!-- Bottom Right: Live Empirical Verification Matrix -->
   <line x1="490" y1="390" x2="1076" y2="390" class="rule"/>
-  <text x="490" y="410" class="mono cyano" font-size="11" font-weight="600" letter-spacing="0.8">EMPIRICAL PG_LOCKS &amp; RELFILENODE MATRIX (60 DDL SHAPES × 4 ENGINES)</text>
+  <text x="490" y="410" class="mono cyano" font-size="11" font-weight="600" letter-spacing="0.8">EMPIRICAL PG_LOCKS &amp; RELFILENODE MATRIX (60 DDL SHAPES, POSTGRESQL 14–17)</text>
 
   <rect x="490" y="422" width="138" height="80" fill="#102247" stroke="#4D82F3"/>
   <text x="504" y="446" class="mono muted" font-size="10.5">PostgreSQL 14.25</text>
   <text x="504" y="470" class="mono cyano" font-size="18" font-weight="600">60 / 60</text>
-  <text x="504" y="487" class="mono muted" font-size="10">0 diff · 0.97 s</text>
+  <text x="504" y="487" class="mono muted" font-size="10">matched · 0.97 s</text>
 
   <rect x="636" y="422" width="138" height="80" fill="#102247" stroke="#4D82F3"/>
   <text x="650" y="446" class="mono muted" font-size="10.5">PostgreSQL 15.20</text>
   <text x="650" y="470" class="mono cyano" font-size="18" font-weight="600">60 / 60</text>
-  <text x="650" y="487" class="mono muted" font-size="10">0 diff · 0.99 s</text>
+  <text x="650" y="487" class="mono muted" font-size="10">matched · 0.99 s</text>
 
   <rect x="782" y="422" width="138" height="80" fill="#102247" stroke="#4D82F3"/>
   <text x="796" y="446" class="mono muted" font-size="10.5">PostgreSQL 16.16</text>
   <text x="796" y="470" class="mono cyano" font-size="18" font-weight="600">60 / 60</text>
-  <text x="796" y="487" class="mono muted" font-size="10">0 diff · 0.90 s</text>
+  <text x="796" y="487" class="mono muted" font-size="10">matched · 0.90 s</text>
 
   <rect x="928" y="422" width="148" height="80" fill="#102247" stroke="#4D82F3"/>
   <text x="942" y="446" class="mono muted" font-size="10.5">PostgreSQL 17.12</text>
   <text x="942" y="470" class="mono cyano" font-size="18" font-weight="600">60 / 60</text>
-  <text x="942" y="487" class="mono muted" font-size="10">0 diff · 0.61 s</text>
+  <text x="942" y="487" class="mono muted" font-size="10">matched · 0.61 s</text>
 
   <text x="490" y="524" class="mono muted" font-size="9.5">Method: BEGIN..ROLLBACK pg_locks + 2-session snapshot/VACUUM probes; pre/post relfilenode diff.</text>
 </svg>
