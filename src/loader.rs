@@ -11,6 +11,7 @@ pub struct LoadedMigration {
     pub display_path: String,
     pub sql: Result<String, String>,
     pub implicit_tx: bool,
+    pub warnings: Vec<String>,
 }
 
 pub fn load_migration_inputs(paths: &[&Path]) -> Result<Vec<LoadedMigration>, LintError> {
@@ -145,22 +146,30 @@ fn load_single_file(path: &Path) -> Option<LoadedMigration> {
                 display_path,
                 sql: Err(msg),
                 implicit_tx: false,
+                warnings: Vec::new(),
             });
         }
     };
 
     if fname.ends_with(".py") {
         return match extract_alembic_py(&raw) {
-            Ok(Some(sql)) => Some(LoadedMigration {
-                display_path,
-                sql: Ok(sql),
-                implicit_tx: false,
-            }),
-            Ok(None) => None,
+            Ok(ext) => {
+                if ext.sql.is_none() && ext.warnings.is_empty() {
+                    None
+                } else {
+                    Some(LoadedMigration {
+                        display_path,
+                        sql: Ok(ext.sql.unwrap_or_default()),
+                        implicit_tx: false,
+                        warnings: ext.warnings,
+                    })
+                }
+            }
             Err(msg) => Some(LoadedMigration {
                 display_path,
                 sql: Err(msg),
                 implicit_tx: false,
+                warnings: Vec::new(),
             }),
         };
     }
@@ -171,6 +180,7 @@ fn load_single_file(path: &Path) -> Option<LoadedMigration> {
             display_path,
             sql: Ok(sql),
             implicit_tx,
+            warnings: Vec::new(),
         });
     }
 
@@ -185,6 +195,7 @@ fn load_single_file(path: &Path) -> Option<LoadedMigration> {
             display_path,
             sql: Ok(raw),
             implicit_tx: true,
+            warnings: Vec::new(),
         });
     }
 
@@ -198,5 +209,6 @@ fn load_single_file(path: &Path) -> Option<LoadedMigration> {
         display_path,
         sql: Ok(raw),
         implicit_tx: is_sqlx_up && !has_sqlx_notx,
+        warnings: Vec::new(),
     })
 }

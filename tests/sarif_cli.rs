@@ -227,3 +227,171 @@ fn pr_markdown_and_json_formatters_render_tables_and_escape_pipes() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn alembic_skipped_op_helpers_emit_nonfatal_warnings_across_formats() {
+    let dir =
+        std::env::temp_dir().join(format!("pg_lock_lint_alembic_warn_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1. Alembic migration using only unsupported op.* helpers -> 2 warnings, exit 0
+    let helpers_only = dir.join("001_helpers_only.py");
+    std::fs::write(
+        &helpers_only,
+        "def upgrade():\n    op.add_column(\"users\", sa.Column(\"x\", sa.Text()))\n    op.create_index(\"ix_u\", \"users\", [\"email\"])\n\ndef downgrade():\n    op.drop_index(\"ix_u\", \"users\")\n",
+    )
+    .unwrap();
+
+    let sarif_out = bin()
+        .args([
+            "check",
+            helpers_only.to_str().unwrap(),
+            "--pg",
+            "17",
+            "--format",
+            "sarif",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        sarif_out.status.code(),
+        Some(0),
+        "warnings-only Alembic file must exit 0"
+    );
+    let sarif: serde_json::Value =
+        serde_json::from_slice(&sarif_out.stdout).expect("valid SARIF JSON");
+    let inv = &sarif["runs"][0]["invocations"][0];
+    assert_eq!(inv["executionSuccessful"], true);
+    let notifs = inv["toolExecutionNotifications"]
+        .as_array()
+        .expect("toolExecutionNotifications array");
+    assert_eq!(
+        notifs.len(),
+        2,
+        "expected 2 warning notifications for skipped op.* calls: {notifs:?}"
+    );
+    assert!(notifs.iter().all(|n| n["level"] == "warning"));
+    assert!(notifs[0]["message"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("op.add_column"));
+    assert!(notifs[1]["message"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("op.create_index"));
+    assert!(sarif["runs"][0]["results"].as_array().unwrap().is_empty());
+
+    let text_out = bin()
+        .args([
+            "check",
+            helpers_only.to_str().unwrap(),
+            "--pg",
+            "17",
+            "--format",
+            "text",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(text_out.status.code(), Some(0));
+    let text_str = String::from_utf8_lossy(&text_out.stdout);
+    assert!(text_str.contains("warning:"), "{text_str}");
+    assert!(text_str.contains("op.add_column"), "{text_str}");
+    assert!(text_str.contains("op.create_index"), "{text_str}");
+    assert!(text_str.contains("0 hazards"), "{text_str}");
+
+    let md_out = bin()
+        .args([
+            "check",
+            helpers_only.to_str().unwrap(),
+            "--pg",
+            "17",
+            "--format",
+            "pr-markdown",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(md_out.status.code(), Some(0));
+    let md_str = String::from_utf8_lossy(&md_out.stdout);
+    assert!(md_str.contains("Loader Warnings (2)"), "{md_str}");
+    assert!(md_str.contains("op.add_column"), "{md_str}");
+    assert!(md_str.contains("op.create_index"), "{md_str}");
+
+    let json_out = bin()
+        .args([
+            "check",
+            helpers_only.to_str().unwrap(),
+            "--pg",
+            "17",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(json_out.status.code(), Some(0));
+    let json_doc: serde_json::Value =
+        serde_json::from_slice(&json_out.stdout).expect("valid JSON output");
+    assert_eq!(json_doc["warnings"].as_array().map(Vec::len), Some(2));
+    assert!(json_doc["hazards"].as_array().unwrap().is_empty());
+    assert!(json_doc["parse_errors"].as_array().unwrap().is_empty());
+
+    // 2. Mixed op.execute hazard + skipped op.add_column -> exit 1, 1 PGL001 + 1 warning
+    let mixed = dir.join("002_mixed.py");
+    std::fs::write(
+        &mixed,
+        "def upgrade():\n    op.execute(\"CREATE INDEX idx_bad ON users(email)\")\n    op.add_column(\"users\", sa.Column(\"y\", sa.Text()))\n",
+    )
+    .unwrap();
+    let mixed_out = bin()
+        .args([
+            "check",
+            mixed.to_str().unwrap(),
+            "--pg",
+            "17",
+            "--format",
+            "sarif",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        mixed_out.status.code(),
+        Some(1),
+        "mixed hazard + warning must exit 1"
+    );
+    let mixed_sarif: serde_json::Value = serde_json::from_slice(&mixed_out.stdout).unwrap();
+    assert_eq!(mixed_sarif["runs"][0]["results"][0]["ruleId"], "PGL001");
+    let mixed_notifs = mixed_sarif["runs"][0]["invocations"][0]["toolExecutionNotifications"]
+        .as_array()
+        .unwrap();
+    assert_eq!(mixed_notifs.len(), 1);
+    assert_eq!(mixed_notifs[0]["level"], "warning");
+    assert!(mixed_notifs[0]["message"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("op.add_column"));
+
+    // 3. Non-migration .py (no def upgrade) -> ignored cleanly with 0 warnings, 0 statements
+    let non_mig = dir.join("003_helper_module.py");
+    std::fs::write(
+        &non_mig,
+        "def build_sql():\n    op.add_column(\"users\", sa.Column(\"z\", sa.Text()))\n",
+    )
+    .unwrap();
+    let non_mig_out = bin()
+        .args([
+            "check",
+            non_mig.to_str().unwrap(),
+            "--pg",
+            "17",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(non_mig_out.status.code(), Some(0));
+    let non_mig_doc: serde_json::Value = serde_json::from_slice(&non_mig_out.stdout).unwrap();
+    assert!(non_mig_doc["statements"].as_array().unwrap().is_empty());
+    assert!(non_mig_doc.get("warnings").is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

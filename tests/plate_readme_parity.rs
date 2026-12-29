@@ -1066,3 +1066,499 @@ fn test_architecture_plates_embed_woff2_fonts_under_250kb() {
         verify_embedded_woff2_data_uris(&svg_text, rel_svg);
     }
 }
+
+fn extract_tag_inner<'a>(svg: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let start = svg.find(&open)?;
+    let gt = svg[start..].find('>')? + start;
+    let end = svg[gt + 1..].find(&close)? + gt + 1;
+    Some(&svg[gt + 1..end])
+}
+
+fn strip_tag_blocks(svg: &str, tag: &str) -> String {
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let mut out = String::with_capacity(svg.len());
+    let mut pos = 0;
+    while let Some(rel) = svg[pos..].find(&open) {
+        let start = pos + rel;
+        out.push_str(&svg[pos..start]);
+        if let Some(end_rel) = svg[start..].find(&close) {
+            pos = start + end_rel + close.len();
+        } else {
+            pos = svg.len();
+            break;
+        }
+    }
+    out.push_str(&svg[pos..]);
+    out
+}
+
+fn assert_xml_comments_safe(svg: &str, svg_name: &str) {
+    let mut pos = 0;
+    while let Some(rel) = svg[pos..].find("<!--") {
+        let start = pos + rel + 4;
+        let close_rel = svg[start..]
+            .find("-->")
+            .unwrap_or_else(|| panic!("{svg_name}: unclosed XML comment starting at byte {start}"));
+        let body = &svg[start..start + close_rel];
+        assert!(
+            !body.contains("--"),
+            "{svg_name}: XML comment contains forbidden `--` sequence: {body:?}"
+        );
+        assert!(
+            !body.ends_with('-'),
+            "{svg_name}: XML comment ends with `-` before `-->`: {body:?}"
+        );
+        pos = start + close_rel + 3;
+    }
+}
+
+fn collect_woff2_b64_blobs(svg: &str) -> Vec<&str> {
+    let prefix = "data:font/woff2;base64,";
+    let mut blobs = Vec::new();
+    let mut pos = 0;
+    while let Some(rel) = svg[pos..].find(prefix) {
+        let start = pos + rel + prefix.len();
+        let end = svg[start..]
+            .find(['"', '\'', ')'])
+            .map(|o| start + o)
+            .unwrap_or(svg.len());
+        blobs.push(&svg[start..end]);
+        pos = end;
+    }
+    blobs
+}
+
+fn decode_b64(input: &str) -> Vec<u8> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    let (chunks, rem) = clean.as_chunks::<4>();
+    assert!(rem.is_empty(), "base64 length must be multiple of 4");
+    let mut out = Vec::with_capacity(chunks.len() * 3);
+    for chunk in chunks {
+        let a = val(chunk[0]).expect("valid base64 char 0");
+        let b = val(chunk[1]).expect("valid base64 char 1");
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2]).expect("valid base64 char 2");
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3]).expect("valid base64 char 3");
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    out
+}
+
+fn read_uint_base128(buf: &[u8], pos: &mut usize) -> u32 {
+    let mut accum: u32 = 0;
+    for i in 0..5 {
+        let b = buf[*pos];
+        *pos += 1;
+        assert!(
+            !(i == 0 && b == 0x80),
+            "invalid leading-zero UIntBase128 byte"
+        );
+        assert_eq!(accum & 0xfe00_0000, 0, "UIntBase128 overflow");
+        accum = (accum << 7) | u32::from(b & 0x7f);
+        if (b & 0x80) == 0 {
+            return accum;
+        }
+    }
+    panic!("UIntBase128 exceeded 5 bytes");
+}
+
+fn verify_woff2_binary_structure(raw: &[u8], label: &str) {
+    assert!(raw.len() >= 48, "{label}: WOFF2 header truncated");
+    assert_eq!(&raw[0..4], b"wOF2", "{label}: missing wOF2 signature");
+    let declared_len = u32::from_be_bytes(raw[8..12].try_into().unwrap()) as usize;
+    assert_eq!(declared_len, raw.len(), "{label}: WOFF2 length mismatch");
+    let num_tables = u16::from_be_bytes(raw[12..14].try_into().unwrap()) as usize;
+    let total_sfnt_size = u32::from_be_bytes(raw[16..20].try_into().unwrap()) as usize;
+    let total_comp_size = u32::from_be_bytes(raw[20..24].try_into().unwrap()) as usize;
+    let mut off = 48usize;
+    let mut calc_sfnt = 12 + num_tables * 16;
+    for _ in 0..num_tables {
+        let flags = raw[off];
+        off += 1;
+        let tag_idx = flags & 0x3f;
+        let xform_ver = (flags >> 6) & 0x03;
+        let is_glyf_or_loca = tag_idx == 10 || tag_idx == 11;
+        if tag_idx == 63 {
+            off += 4;
+        }
+        let orig_len = read_uint_base128(raw, &mut off) as usize;
+        let has_xform = (is_glyf_or_loca && xform_ver == 0) || (!is_glyf_or_loca && xform_ver != 0);
+        if has_xform {
+            let _xform_len = read_uint_base128(raw, &mut off);
+        }
+        calc_sfnt += (orig_len + 3) & !3;
+    }
+    assert_eq!(
+        total_sfnt_size, calc_sfnt,
+        "{label}: totalSfntSize does not match table directory sum"
+    );
+    let expected_end = (off + total_comp_size + 3) & !3;
+    assert_eq!(
+        expected_end,
+        raw.len(),
+        "{label}: WOFF2 compressed stream end does not match file length"
+    );
+}
+
+#[test]
+fn test_alembic_scope_qualified_in_readme_and_plates() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let readme = std::fs::read_to_string(root.join("README.md")).expect("README.md must exist");
+    let plain = readme.replace(['`', '*'], "");
+    assert!(
+        plain.contains("Alembic (single-line op.execute("),
+        "README.md intro must qualify Alembic support as single-line op.execute(...)"
+    );
+    assert!(
+        readme.contains("Migration Dialect Scope"),
+        "README.md must include a Migration Dialect Scope subsection"
+    );
+    assert!(
+        readme.contains("alembic upgrade --sql"),
+        "README.md must document `alembic upgrade --sql` for full Alembic helper coverage"
+    );
+
+    for rel_svg in [
+        "assets/pg-lock-lint-plate.svg",
+        "assets/pg-lock-lint-plate-dark.svg",
+    ] {
+        let svg = std::fs::read_to_string(root.join(rel_svg)).expect("plate SVG must exist");
+        let joined: String = extract_svg_elements(&svg, "text")
+            .into_iter()
+            .map(|n| n.text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("Alembic (op.execute)"),
+            "{rel_svg}: plate must qualify Alembic as `Alembic (op.execute)`"
+        );
+    }
+}
+
+#[test]
+fn test_benchmark_receipt_matches_readme_and_plates() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(
+        root.join("scripts/bench.sh").is_file(),
+        "scripts/bench.sh must exist"
+    );
+    let receipt_raw = std::fs::read_to_string(root.join("benches/results.json"))
+        .expect("benches/results.json must exist");
+    let doc: serde_json::Value =
+        serde_json::from_str(&receipt_raw).expect("benches/results.json must be valid JSON");
+
+    assert_eq!(doc["files_count"].as_u64(), Some(61));
+    assert_eq!(doc["ddl_cases"].as_u64(), Some(60));
+    assert_eq!(doc["measured_runs"].as_u64(), Some(200));
+    assert!(doc["warmup_runs"].as_u64().is_some_and(|w| w >= 1));
+    assert_eq!(
+        doc["percentile_method"].as_str(),
+        Some("linear_midpoint_p50_nearest_rank_p95")
+    );
+    assert_eq!(doc["host"]["gpu"].as_str(), Some("not measured"));
+
+    let p50 = format!(
+        "{:.2}",
+        doc["latency_ms"]["p50"].as_f64().expect("latency_ms.p50")
+    );
+    let min = format!(
+        "{:.2}",
+        doc["latency_ms"]["min"].as_f64().expect("latency_ms.min")
+    );
+    let p95 = format!(
+        "{:.2}",
+        doc["latency_ms"]["p95"].as_f64().expect("latency_ms.p95")
+    );
+    let max = format!(
+        "{:.2}",
+        doc["latency_ms"]["max"].as_f64().expect("latency_ms.max")
+    );
+    let loadavg = format!(
+        "{:.2}",
+        doc["host"]["loadavg_1m"].as_f64().expect("host.loadavg_1m")
+    );
+
+    let readme = std::fs::read_to_string(root.join("README.md")).expect("README.md must exist");
+    let plain = readme.replace(['`', '*'], "");
+    assert!(
+        plain.contains(&format!("{p50} ms p50")),
+        "README.md missing p50 {p50} ms from benches/results.json"
+    );
+    assert!(
+        plain.contains(&format!("{min} ms min")),
+        "README.md missing min {min} ms from benches/results.json"
+    );
+    assert!(
+        plain.contains(&format!("{p95} ms p95")),
+        "README.md missing p95 {p95} ms from benches/results.json"
+    );
+    assert!(
+        plain.contains(&format!("{max} ms max")),
+        "README.md missing max {max} ms from benches/results.json"
+    );
+    assert!(
+        plain.contains(&format!("loadavg {loadavg}")),
+        "README.md missing loadavg {loadavg} from benches/results.json"
+    );
+    assert!(
+        readme.contains("scripts/bench.sh") && readme.contains("benches/results.json"),
+        "README.md must document scripts/bench.sh and benches/results.json"
+    );
+
+    for rel_svg in [
+        "assets/pg-lock-lint-plate.svg",
+        "assets/pg-lock-lint-plate-dark.svg",
+    ] {
+        let svg = std::fs::read_to_string(root.join(rel_svg)).expect("plate SVG must exist");
+        let joined: String = extract_svg_elements(&svg, "text")
+            .into_iter()
+            .map(|n| n.text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains(&format!("{p50} ms p50")),
+            "{rel_svg}: missing p50 {p50} ms from benches/results.json"
+        );
+        assert!(
+            joined.contains(&format!("min {min} · p95 {p95} · max {max} ms")),
+            "{rel_svg}: missing min/p95/max readout from benches/results.json"
+        );
+        assert!(
+            joined.contains(&format!("n = 200, HOST LOADAVG {loadavg}")),
+            "{rel_svg}: missing n = 200 / loadavg {loadavg} from benches/results.json"
+        );
+    }
+}
+
+#[test]
+fn test_architecture_plates_ofl_notices_xml_safety_and_rfn_hygiene() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let notices = std::fs::read_to_string(root.join("THIRD_PARTY_NOTICES.md"))
+        .expect("THIRD_PARTY_NOTICES.md must exist");
+    for required in [
+        "SIL OPEN FONT LICENSE Version 1.1",
+        "26 February 2007",
+        "Instrument Serif",
+        "Inter Tight",
+        "Copyright 2017 IBM Corp.",
+        "LockLint Mono Subset",
+    ] {
+        assert!(
+            notices.contains(required),
+            "THIRD_PARTY_NOTICES.md missing `{required}`"
+        );
+    }
+
+    let readme = std::fs::read_to_string(root.join("README.md")).expect("README.md must exist");
+    assert!(
+        readme.contains("THIRD_PARTY_NOTICES.md"),
+        "README.md must link THIRD_PARTY_NOTICES.md"
+    );
+
+    let plate_paths = [
+        "assets/pg-lock-lint-plate.svg",
+        "assets/pg-lock-lint-plate-dark.svg",
+    ];
+    let mut blobs_by_plate: Vec<Vec<String>> = Vec::new();
+
+    for rel_svg in plate_paths {
+        let svg = std::fs::read_to_string(root.join(rel_svg)).expect("plate SVG must exist");
+        assert_xml_comments_safe(&svg, rel_svg);
+
+        let metadata = extract_tag_inner(&svg, "metadata")
+            .unwrap_or_else(|| panic!("{rel_svg}: missing <metadata> font license block"));
+        for required in [
+            "SIL OPEN FONT LICENSE Version 1.1",
+            "Instrument Serif",
+            "Inter Project Authors",
+            "Copyright 2017 IBM Corp.",
+            "LockLint Mono Subset",
+        ] {
+            assert!(
+                metadata.contains(required),
+                "{rel_svg}: <metadata> missing `{required}`"
+            );
+        }
+
+        let style = extract_tag_inner(&svg, "style")
+            .unwrap_or_else(|| panic!("{rel_svg}: missing <style> block"));
+        let style_low = style.to_ascii_lowercase();
+        assert!(
+            !style_low.contains("http://") && !style_low.contains("https://"),
+            "{rel_svg}: <style> must not contain external http(s) URLs"
+        );
+        assert!(
+            !style_low.contains("plex"),
+            "{rel_svg}: <style> must not retain Reserved Font Name on subsetted mono font"
+        );
+        assert_eq!(
+            style
+                .matches("font-family: \"LockLint Mono Subset\"")
+                .count(),
+            3,
+            "{rel_svg}: expected 3 LockLint Mono Subset @font-face rules"
+        );
+        assert!(
+            style.contains("'LockLint Mono Subset'"),
+            "{rel_svg}: .mono rule must reference 'LockLint Mono Subset'"
+        );
+
+        let non_meta = strip_tag_blocks(&svg, "metadata").to_ascii_lowercase();
+        for forbidden in [
+            "href=\"http",
+            "href='http",
+            "src=\"http",
+            "src='http",
+            "url(http",
+            "url(\"http",
+            "url('http",
+        ] {
+            assert!(
+                !non_meta.contains(forbidden),
+                "{rel_svg}: external network reference `{forbidden}` forbidden outside <metadata>"
+            );
+        }
+
+        let blobs = collect_woff2_b64_blobs(&svg);
+        assert_eq!(blobs.len(), 7, "{rel_svg}: expected 7 embedded WOFF2 blobs");
+        for (idx, b64) in blobs.iter().enumerate() {
+            let decoded = decode_b64(b64);
+            verify_woff2_binary_structure(&decoded, &format!("{rel_svg} slot {idx}"));
+        }
+        blobs_by_plate.push(blobs.into_iter().map(str::to_string).collect());
+    }
+
+    assert_eq!(
+        blobs_by_plate[0], blobs_by_plate[1],
+        "light and dark SVG plates must embed byte-identical WOFF2 font blobs"
+    );
+}
+
+fn fnv1a_128(bytes: &[u8]) -> u128 {
+    let mut hash: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+    for &b in bytes {
+        hash ^= u128::from(b);
+        hash = hash.wrapping_mul(PRIME);
+    }
+    hash
+}
+
+fn contains_retired_codename_hash(text: &str) -> bool {
+    const RETIRED_CODENAME_LEN: usize = 5;
+    const RETIRED_CODENAME_FNV1A_128: u128 = 0x32c0_7f61_0183_d94f_7081_449e_c889_ad0c;
+    let low = text.to_ascii_lowercase();
+    let bytes = low.as_bytes();
+    if bytes.len() < RETIRED_CODENAME_LEN {
+        return false;
+    }
+    for win in bytes.windows(RETIRED_CODENAME_LEN) {
+        if win.iter().all(u8::is_ascii_lowercase) && fnv1a_128(win) == RETIRED_CODENAME_FNV1A_128 {
+            return true;
+        }
+    }
+    false
+}
+
+fn strip_woff2_base64_payloads(line: &str) -> String {
+    let prefix = "data:font/woff2;base64,";
+    if !line.contains(prefix) {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut pos = 0;
+    while let Some(rel) = line[pos..].find(prefix) {
+        let start = pos + rel + prefix.len();
+        out.push_str(&line[pos..start]);
+        let end = line[start..]
+            .find(['"', '\'', ')'])
+            .map(|o| start + o)
+            .unwrap_or(line.len());
+        pos = end;
+    }
+    out.push_str(&line[pos..]);
+    out
+}
+
+fn collect_repo_files(root: &Path) -> Vec<std::path::PathBuf> {
+    if let Ok(output) = std::process::Command::new("git")
+        .args(["ls-files", "-z"])
+        .current_dir(root)
+        .output()
+    {
+        if output.status.success() && !output.stdout.is_empty() {
+            return output
+                .stdout
+                .split(|&b| b == 0)
+                .filter(|s| !s.is_empty())
+                .map(|s| std::path::PathBuf::from(String::from_utf8_lossy(s).into_owned()))
+                .collect();
+        }
+    }
+    fn walk(base: &Path, dir: &Path, acc: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let rel = path.strip_prefix(base).unwrap_or(&path);
+            let rel_str = rel.to_string_lossy();
+            if rel_str == ".git" || rel_str == "target" || rel_str == ".toolchain" {
+                continue;
+            }
+            if path.is_dir() {
+                walk(base, &path, acc);
+            } else if path.is_file() {
+                acc.push(rel.to_path_buf());
+            }
+        }
+    }
+    let mut acc = Vec::new();
+    walk(root, root, &mut acc);
+    acc.sort();
+    acc
+}
+
+#[test]
+fn test_no_banned_internal_codenames_in_tracked_files() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut hits = Vec::new();
+    for rel in collect_repo_files(root) {
+        let rel_str = rel.to_string_lossy();
+        if contains_retired_codename_hash(&rel_str) {
+            hits.push(format!("{rel_str}:path"));
+        }
+        let full = root.join(&rel);
+        let Ok(content) = std::fs::read_to_string(&full) else {
+            continue;
+        };
+        for (idx, line) in content.lines().enumerate() {
+            let scrubbed = strip_woff2_base64_payloads(line);
+            if contains_retired_codename_hash(&scrubbed) {
+                hits.push(format!("{rel_str}:{}", idx + 1));
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "retired internal codename found in tracked files: {hits:?}"
+    );
+}

@@ -290,3 +290,70 @@ fn loader_enforces_size_limit_skips_symlink_loops_and_scopes_alembic() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn alembic_skipped_op_helpers_emit_nonfatal_warnings_in_report() {
+    let dir = std::env::temp_dir().join(format!("pg_lock_lint_alembic_api_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let rev_helpers = dir.join("rev_helpers.py");
+    std::fs::write(
+        &rev_helpers,
+        "def upgrade():\n    # op.drop_table(\"ignored_comment\")\n    op.add_column(\"users\", sa.Column(\"x\", sa.Text()))\n    op.create_index(\"ix_u\", \"users\", [\"email\"])\n    with op.batch_alter_table(\"users\") as batch_op:\n        batch_op.alter_column(\"email\")\n\ndef downgrade():\n    op.drop_index(\"ix_u\", \"users\")\n",
+    )
+    .unwrap();
+    let rep = analyze_migrations(
+        &[rev_helpers.as_path()],
+        PgVersion::V17,
+        TrafficProfile::default(),
+    )
+    .unwrap();
+    assert!(rep.parse_errors.is_empty());
+    assert!(rep.hazards.is_empty());
+    assert!(rep.statements.is_empty());
+    assert_eq!(rep.warnings.len(), 3, "{:?}", rep.warnings);
+    assert!(rep.warnings[0].message.contains("line 3:"));
+    assert!(rep.warnings[0].message.contains("op.add_column"));
+    assert!(rep.warnings[1].message.contains("line 4:"));
+    assert!(rep.warnings[1].message.contains("op.create_index"));
+    assert!(rep.warnings[2].message.contains("line 5:"));
+    assert!(rep.warnings[2].message.contains("op.batch_alter_table"));
+    assert!(rep.warnings[0].message.contains("alembic upgrade --sql"));
+
+    let rev_mixed = dir.join("rev_mixed.py");
+    std::fs::write(
+        &rev_mixed,
+        "def upgrade():\n    op.execute(sa.text(\"CREATE INDEX idx_bad ON users(email)\"))\n    op.add_column(\"users\", sa.Column(\"y\", sa.Text()))\n",
+    )
+    .unwrap();
+    let rep_mixed = analyze_migrations(
+        &[rev_mixed.as_path()],
+        PgVersion::V17,
+        TrafficProfile::default(),
+    )
+    .unwrap();
+    assert!(rep_mixed.parse_errors.is_empty());
+    assert_eq!(rep_mixed.hazards.len(), 1);
+    assert_eq!(rep_mixed.hazards[0].rule_id, "PGL001");
+    assert_eq!(rep_mixed.warnings.len(), 1);
+    assert!(rep_mixed.warnings[0].message.contains("op.add_column"));
+
+    let rev_non_mig = dir.join("helper.py");
+    std::fs::write(
+        &rev_non_mig,
+        "def make_helper():\n    op.add_column(\"users\", sa.Column(\"z\", sa.Text()))\n",
+    )
+    .unwrap();
+    let rep_non = analyze_migrations(
+        &[rev_non_mig.as_path()],
+        PgVersion::V17,
+        TrafficProfile::default(),
+    )
+    .unwrap();
+    assert!(rep_non.warnings.is_empty());
+    assert!(rep_non.statements.is_empty());
+    assert!(rep_non.hazards.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

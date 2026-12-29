@@ -65,7 +65,7 @@ pub fn format_sarif(report: &LintReport) -> Result<String, LintError> {
         .collect();
 
     let results_json: Vec<serde_json::Value> = report.hazards.iter().map(hazard_to_sarif).collect();
-    let notifications: Vec<serde_json::Value> = report
+    let mut notifications: Vec<serde_json::Value> = report
         .parse_errors
         .iter()
         .map(|e| {
@@ -75,6 +75,12 @@ pub fn format_sarif(report: &LintReport) -> Result<String, LintError> {
             })
         })
         .collect();
+    notifications.extend(report.warnings.iter().map(|w| {
+        serde_json::json!({
+            "level": "warning",
+            "message": { "text": format!("{}: {}", w.file, w.message) }
+        })
+    }));
 
     let doc = serde_json::json!({
         "$schema": SARIF_SCHEMA_URL,

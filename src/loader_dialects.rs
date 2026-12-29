@@ -23,13 +23,21 @@ pub fn extract_goose_up(raw: &str) -> (String, bool) {
     (out, !no_tx)
 }
 
-pub fn extract_alembic_py(raw: &str) -> Result<Option<String>, String> {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AlembicExtraction {
+    pub sql: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+pub fn extract_alembic_py(raw: &str) -> Result<AlembicExtraction, String> {
     let mut in_upgrade = false;
     let mut autocommit_indent: Option<usize> = None;
     let mut out = String::new();
     let mut found_any = false;
+    let mut warnings = Vec::new();
 
-    for line in raw.lines() {
+    for (idx, line) in raw.lines().enumerate() {
+        let lineno = idx + 1;
         let trimmed = line.trim();
         let indent = line.len() - line.trim_start().len();
         if trimmed.starts_with("def upgrade(") {
@@ -59,11 +67,43 @@ pub fn extract_alembic_py(raw: &str) -> Result<Option<String>, String> {
                     out.push_str(stmt);
                     out.push_str("; COMMIT;");
                 }
+            } else if let Some(helper) = extract_skipped_alembic_op_helper(trimmed) {
+                warnings.push(format!(
+                    "line {lineno}: skipped unsupported Alembic helper op.{helper}(...); lint rendered SQL via `alembic upgrade --sql` or use op.execute(...)"
+                ));
             }
         }
         out.push('\n');
     }
-    Ok(found_any.then_some(out))
+    Ok(AlembicExtraction {
+        sql: found_any.then_some(out),
+        warnings,
+    })
+}
+
+fn extract_skipped_alembic_op_helper(trimmed: &str) -> Option<&str> {
+    let rest = trimmed
+        .strip_prefix("op.")
+        .or_else(|| trimmed.strip_prefix("with op."))?;
+    let open_paren = rest.find('(')?;
+    let ident = &rest[..open_paren];
+    if ident.is_empty() {
+        return None;
+    }
+    let bytes = ident.as_bytes();
+    if !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
+        return None;
+    }
+    if !bytes
+        .iter()
+        .all(|&b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return None;
+    }
+    if matches!(ident, "execute" | "get_context") {
+        return None;
+    }
+    Some(ident)
 }
 
 fn extract_op_execute_arg(trimmed_line: &str) -> Option<String> {

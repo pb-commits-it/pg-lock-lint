@@ -2,7 +2,7 @@
 
 Static PostgreSQL 14–17 DDL lock classifier, heap-rewrite detector, and `ProcSleep` wait-queue simulator that synthesizes multi-step zero-downtime SQL migrations.
 
-`pg-lock-lint` (`v0.1.0`) parses raw `.sql`, `sqlx`, `Goose`, `Prisma`, and `Alembic` migrations using PostgreSQL's own C parser (`libpg_query` 17.7), tracks transaction state (`BEGIN`/`COMMIT`/`ROLLBACK`, `SET [LOCAL] lock_timeout`, `SET [LOCAL] timezone`, newly created tables, and pre-validated `CHECK` constraints), simulates FIFO head-of-line read/write blocking, and emits text, JSON, GitHub PR Markdown, or OASIS SARIF v2.1.0 output with parseable replacement SQL.
+`pg-lock-lint` (`v0.1.0`) parses raw `.sql`, `sqlx`, `Goose`, `Prisma`, and `Alembic` (single-line `op.execute(...)` string literals) migrations using PostgreSQL's own C parser (`libpg_query` 17.7), tracks transaction state (`BEGIN`/`COMMIT`/`ROLLBACK`, `SET [LOCAL] lock_timeout`, `SET [LOCAL] timezone`, newly created tables, and pre-validated `CHECK` constraints), simulates FIFO head-of-line read/write blocking, and emits text, JSON, GitHub PR Markdown, or OASIS SARIF v2.1.0 output with parseable replacement SQL.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/pg-lock-lint-plate-dark.svg">
@@ -39,20 +39,20 @@ Tables created earlier in the same migration file are tracked in `CatalogTracker
 
 ## Measured Results
 
-All measurements were recorded on an `AMD Ryzen 7 9700X 8-Core Processor` (`16` hardware threads, host `loadavg 6.77`–`7.38`; CPU only; GPU: not measured). Across the `60`-case live matrix, `57` fixtures compare `pg_locks` and `pg_class.relfilenode` directly (`50` inside `BEGIN ... ROLLBACK` and `7` non-transactional `CONCURRENTLY` / `VACUUM` fixtures via 2-session probes), the `3` illegal in-transaction `CONCURRENTLY` fixtures (`5`, `10`, `56`) assert live `SQLSTATE 25001` rejection, and fixture `36` sets `TimeZone = 'Asia/Kolkata'` in PostgreSQL to confirm the non-UTC `timestamp -> timestamptz` heap rewrite predicted when `UTC` is unproven.
+All measurements were recorded on an `AMD Ryzen 7 9700X 8-Core Processor` (`16` hardware threads, host `loadavg 26.84`–`40.88`; CPU only; GPU: not measured). Across the `60`-case live matrix, `57` fixtures compare `pg_locks` and `pg_class.relfilenode` directly (`50` inside `BEGIN ... ROLLBACK` and `7` non-transactional `CONCURRENTLY` / `VACUUM` fixtures via 2-session probes), the `3` illegal in-transaction `CONCURRENTLY` fixtures (`5`, `10`, `56`) assert live `SQLSTATE 25001` rejection, and fixture `36` sets `TimeZone = 'Asia/Kolkata'` in PostgreSQL to confirm the non-UTC `timestamp -> timestamptz` heap rewrite predicted when `UTC` is unproven.
 
 | Benchmark / Verification Suite | Method & Sample Size | Measured Result |
 |---|---|---|
-| Live PostgreSQL `14.25` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `0.97 s`) |
-| Live PostgreSQL `15.20` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `0.99 s`) |
-| Live PostgreSQL `16.16` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `0.90 s`) |
-| Live PostgreSQL `17.12` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `0.61 s`) |
-| End-to-end CLI + SARIF v2.1.0 pass | `61` `.sql` files (`60` DDL cases), release binary, `n = 200` (`loadavg 7.38`) | **`2.87 ms` p50** (`2.67 ms` min · `3.52 ms` p95 · `4.58 ms` max) |
+| Live PostgreSQL `14.25` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `5.02 s`) |
+| Live PostgreSQL `15.20` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks; `5` consecutive runs) | **`60 / 60` matched** (`0` discrepancies, `3.58 s` median) |
+| Live PostgreSQL `16.16` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `3.10 s`) |
+| Live PostgreSQL `17.12` empirical matrix | `60` DDL shapes (`57` `pg_locks`+`relfilenode`, `3` `25001` tx checks) | **`60 / 60` matched** (`0` discrepancies, `1.76 s`) |
+| End-to-end CLI + SARIF v2.1.0 pass | `61` `.sql` files (`60` DDL cases), release binary, `n = 200` (`loadavg 26.84`, `benches/results.json`) | **`7.70 ms` p50** (`4.65 ms` min · `15.98 ms` p95 · `21.06 ms` max) |
 | `ProcSleep` queue pileup (`500` read RPS + `120` write RPS, `1.5 s` reader) | Discrete-event simulation (`tests/queue_pileup.rs`) | **`930` stalled** (no timeout) vs **`60` writes** (`500 ms` sync `CREATE INDEX`, `0` reads) vs **`31`** (`50 ms` timeout) vs **`0`** (`CONCURRENTLY`) |
 
 ## What Did Not Work & Empirical Calibration
 
-1. **Single-session `BEGIN ... ROLLBACK` lock probing fails on non-transactional DDL.** `CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY`, `REINDEX ... CONCURRENTLY`, and `VACUUM FULL` raise `SQLSTATE 25001` (`cannot run inside a transaction block`), and once an autocommit command returns, its `pg_locks` entries are already gone. `tests/live_pg_locks_matrix.rs` solves this deterministically without `pg_sleep` races: Session A opens an XID on an unrelated `sentinel_tx` table so `CONCURRENTLY` commands acquire their session-level `ShareUpdateExclusiveLock` (`granted = true`) and park inside PostgreSQL's `WaitForOlderSnapshots()` while Session A reads `pg_locks`, then commits. For `VACUUM FULL` vs `VACUUM (ANALYZE)`, Session A holds `ShareUpdateExclusiveLock` to observe the exact requested lock mode in `pg_locks` before releasing Session B to verify `relfilenode` rotation.
+1. **Single-session `BEGIN ... ROLLBACK` lock probing fails on non-transactional DDL.** `CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY`, `REINDEX ... CONCURRENTLY`, and `VACUUM FULL` raise `SQLSTATE 25001` (`cannot run inside a transaction block`), and once an autocommit command returns, its `pg_locks` entries are already gone. `tests/live_pg_locks_matrix.rs` solves this deterministically without `pg_sleep` races: Session A starts `BEGIN ISOLATION LEVEL REPEATABLE READ;` and executes `SELECT count(*) FROM <rel>;`, pinning a persistent `PGPROC.xmin` (`backend_xmin`) snapshot while idle in transaction so `CREATE [UNIQUE] INDEX CONCURRENTLY` and `REINDEX ... CONCURRENTLY` acquire their session-level `ShareUpdateExclusiveLock` (`granted = true`) and park deterministically inside PostgreSQL's `WaitForOlderSnapshots()` (whereas an idle `READ COMMITTED` session has `xmin = 0` and is skipped), while holding `AccessShareLock` on `<rel>` so `DROP INDEX CONCURRENTLY` parks deterministically inside `WaitForLockers()`, then commits. For `VACUUM FULL` vs `VACUUM (ANALYZE)`, Session A holds `ShareUpdateExclusiveLock` to observe the exact requested lock mode in `pg_locks` before releasing Session B to verify `relfilenode` rotation.
 2. **Volatile function denylists miss user-defined functions.** Checking a fixed list of volatile functions (`random()`, `clock_timestamp()`) silently misclassified `DEFAULT custom_volatile_fn()` as a fast metadata default. `src/expr_types.rs` inverts the test to an allow-list of `IMMUTABLE` and `STABLE` `pg_catalog` built-ins; any unknown or schema-qualified function is treated as volatile.
 3. **Catalog lock subtleties uncovered by live `pg_locks` runs.** Empirical runs against PostgreSQL `14`–`17` showed that `ALTER TABLE ... CLUSTER ON idx` takes `ShareUpdateExclusiveLock` (`tablecmds.c` `AT_ClusterOn`) rather than `AccessExclusiveLock`, whereas non-concurrent `REINDEX TABLE` takes `ShareLock` on the heap *plus* `AccessExclusiveLock` on every existing index—blocking planner `AccessShareLock` reads in practice.
 4. **Identifier quoting and NULL-loop hazards in generated SQL.** Naive `WHERE shadow_col IS NULL LIMIT 5000` backfills spin forever once `> 5,000` source rows are legitimately `NULL`, and unquoted SQL keywords like `"current_user"` or `"left"` corrupt data or fail to parse. Generated recipes query `pg_query::scan` (`KeywordKind`) to quote every reserved/column/type-function keyword and filter expand/contract backfills with `IS DISTINCT FROM` behind a `BEFORE INSERT OR UPDATE` sync trigger.
@@ -74,13 +74,23 @@ cargo build --release --locked
 ./target/release/pg-lock-lint check path/to/migrations --pg 17 --format pr-markdown
 ```
 
+### Migration Dialect Scope
+
+- **Raw `.sql`:** Parsed directly via `libpg_query` 17.7 with explicit `BEGIN`/`COMMIT`/`ROLLBACK` transaction tracking.
+- **`sqlx`:** Recognizes `.up.sql` / `.down.sql` pairs (skipping `.down.sql`) and top-of-file `-- no-transaction` directives.
+- **`Goose`:** Extracts `-- +goose Up` sections (ignoring `-- +goose Down`) and honors `-- +goose NO TRANSACTION`.
+- **`Prisma`:** Recognizes `migrations/*/migration.sql` files as implicit transactions.
+- **`Alembic` (`.py`):** Scans `def upgrade():` for single-line `op.execute("...")` / `op.execute(sa.text("..."))` string literals and indentation-scoped `with ... autocommit_block():` blocks. Dynamic or multi-line `op.execute(...)` calls report a parse error (exit `2`). Python DDL helpers (`op.add_column`, `op.alter_column`, `op.create_index`, `op.batch_alter_table`, etc.) are not translated into SQL; skipped `op.*` helper calls emit non-fatal loader warnings across text, JSON, PR Markdown, and SARIF `toolExecutionNotifications` (`level: "warning"`, exit code unchanged). For full Alembic helper coverage, render SQL via `alembic upgrade --sql` and pass the rendered `.sql` to `pg-lock-lint`.
+
 ## Verification
 
 ```bash
 ./scripts/verify.sh && ./scripts/security.sh
+./scripts/bench.sh
 ```
 
-- `./scripts/verify.sh` configures `libclang` / `DOCS_RS` for `libpg_query` and runs `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings`, and `cargo test --all-targets --locked` (unit 60-DDL matrix, rule edge cases, catalog scoping, `ProcSleep` queue pileup simulation, and SARIF CLI tests).
+- `./scripts/verify.sh` configures `libclang` / `DOCS_RS` for `libpg_query` and runs `cargo fmt --all -- --check`, `cargo clippy --all-targets --locked -- -D warnings`, and `cargo test --all-targets --locked` (unit 60-DDL matrix, rule edge cases, catalog scoping, `ProcSleep` queue pileup simulation, SARIF CLI, and plate-README parity tests).
+- `./scripts/bench.sh` builds the release binary and runs `examples/bench_cli_sarif.rs` offline across the `61`-file corpus (`000_baseline_schema.sql` + `60` DDL cases from `tests/common/cases.rs`, `warmup = 10`, `n = 200`), writing the reproducible latency receipt to `benches/results.json`.
 - `./scripts/security.sh` installs SHA-256-pinned scanners and runs `gitleaks git`, `gitleaks dir`, and `cargo-audit audit --deny warnings`.
 
 ### Reproducing the Live PostgreSQL 14–17 Verification Matrix
@@ -95,4 +105,4 @@ docker rm -f pg-lock-lint-pg17
 
 ## License
 
-MIT — Copyright (c) 2026 Paul E. Bergeron. See [LICENSE](LICENSE).
+MIT — Copyright (c) 2026 Paul E. Bergeron. See [LICENSE](LICENSE). Embedded SVG plate fonts are licensed under the SIL Open Font License, Version 1.1; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

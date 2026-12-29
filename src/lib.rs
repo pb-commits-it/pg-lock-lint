@@ -127,6 +127,8 @@ pub struct LintReport {
     pub statements: Vec<StatementLockObservation>,
     pub hazards: Vec<StatementHazard>,
     pub parse_errors: Vec<FileDiagnostic>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<FileDiagnostic>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,9 +170,16 @@ pub fn analyze_migrations(
     let mut statements = Vec::new();
     let mut hazards = Vec::new();
     let mut parse_errors = Vec::new();
+    let mut warnings = Vec::new();
 
     for mig in loaded {
         catalog.finish_migration_file(mig.implicit_tx);
+        for message in mig.warnings {
+            warnings.push(FileDiagnostic {
+                file: mig.display_path.clone(),
+                message,
+            });
+        }
         match mig.sql {
             Ok(sql) => match analyze_sql_with_catalog(
                 &mig.display_path,
@@ -182,6 +191,7 @@ pub fn analyze_migrations(
                 Ok(rep) => {
                     statements.extend(rep.statements);
                     hazards.extend(rep.hazards);
+                    warnings.extend(rep.warnings);
                 }
                 Err(LintError::Parse { file, message }) => {
                     parse_errors.push(FileDiagnostic { file, message });
@@ -202,5 +212,6 @@ pub fn analyze_migrations(
         statements,
         hazards,
         parse_errors,
+        warnings,
     })
 }

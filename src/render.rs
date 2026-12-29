@@ -18,6 +18,9 @@ pub fn format_text(report: &LintReport) -> String {
     for err in &report.parse_errors {
         let _ = writeln!(out, "error: {}: {}", err.file, err.message);
     }
+    for warn in &report.warnings {
+        let _ = writeln!(out, "warning: {}: {}", warn.file, warn.message);
+    }
     if report.hazards.is_empty() && report.parse_errors.is_empty() {
         let _ = writeln!(
             out,
@@ -63,6 +66,19 @@ pub fn format_pr_markdown(report: &LintReport) -> String {
                 "- `{}`: {}",
                 escape_md_cell(&normalize_sarif_uri(&err.file)),
                 escape_md_cell(&err.message)
+            );
+        }
+        out.push('\n');
+    }
+
+    if !report.warnings.is_empty() {
+        let _ = writeln!(out, "**Loader Warnings ({}):**", report.warnings.len());
+        for warn in &report.warnings {
+            let _ = writeln!(
+                out,
+                "- `{}`: {}",
+                escape_md_cell(&normalize_sarif_uri(&warn.file)),
+                escape_md_cell(&warn.message)
             );
         }
         out.push('\n');

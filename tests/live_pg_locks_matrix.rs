@@ -1,7 +1,8 @@
 mod common;
 
 use common::pg_probe::{
-    poll_lock, query_relfilenode, query_strongest_lock, reset_and_seed, snapshot_rel,
+    concurrent_probe_setup_sql, open_concurrent_probe_tx, poll_lock, query_relfilenode,
+    query_strongest_lock, reset_and_seed, snapshot_rel,
 };
 use common::{ExecMode, LiveCase, LIVE_BASELINE_SCHEMA, LIVE_CASES_60};
 use pg_lock_lint::{analyze_migrations, PgLockMode, PgVersion, TrafficProfile};
@@ -10,7 +11,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 #[test]
-fn release_package_has_atlas_svg_plates_readme_and_local_verification() {
+fn release_package_has_svg_plates_readme_and_local_verification() {
     assert_eq!(LIVE_CASES_60.len(), 60);
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
 
@@ -57,6 +58,78 @@ fn release_package_has_atlas_svg_plates_readme_and_local_verification() {
 }
 
 #[test]
+fn concurrent_probe_sql_uses_repeatable_read_and_relation_read() {
+    let sql = concurrent_probe_setup_sql("users");
+    assert!(
+        sql.starts_with("BEGIN ISOLATION LEVEL REPEATABLE READ;"),
+        "expected REPEATABLE READ isolation to pin backend_xmin while idle: {sql}"
+    );
+    assert!(
+        sql.contains("SELECT count(*) FROM users;"),
+        "expected relation read to hold AccessShareLock for DROP INDEX CONCURRENTLY: {sql}"
+    );
+    assert!(
+        !sql.contains("sentinel_tx"),
+        "probe must not depend on sentinel_tx write: {sql}"
+    );
+}
+
+#[test]
+#[ignore]
+fn concurrent_probe_pins_backend_xmin_while_idle_and_survives_10_iterations() {
+    let db_url = std::env::var("DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://postgres:testpassword@127.0.0.1:5432/postgres".to_string());
+    let mut client_a = Client::connect(&db_url, NoTls).expect("connect client_a");
+    let mut client_b = Client::connect(&db_url, NoTls).expect("connect client_b");
+    let pid_a: i32 = client_a
+        .query_one("SELECT pg_backend_pid()", &[])
+        .unwrap()
+        .get(0);
+
+    reset_and_seed(&mut client_a);
+    open_concurrent_probe_tx(&mut client_a, "users");
+
+    let row = client_b
+        .query_one(
+            "SELECT state, backend_xmin::text FROM pg_stat_activity WHERE pid = $1",
+            &[&pid_a],
+        )
+        .unwrap();
+    let state: String = row.get(0);
+    let backend_xmin: Option<String> = row.get(1);
+    client_a.batch_execute("COMMIT;").unwrap();
+
+    assert_eq!(state, "idle in transaction");
+    assert!(
+        backend_xmin.is_some(),
+        "REPEATABLE READ probe must pin non-NULL backend_xmin while idle in transaction"
+    );
+
+    let concurrent_cases: Vec<&LiveCase> = LIVE_CASES_60
+        .iter()
+        .filter(|c| matches!(c.mode, ExecMode::ConcurrentSnapshot { .. }))
+        .collect();
+    assert_eq!(
+        concurrent_cases.len(),
+        4,
+        "expected 4 ExecMode::ConcurrentSnapshot cases (IDs 3, 4, 9, 55)"
+    );
+
+    for iter in 1..=10 {
+        for case in &concurrent_cases {
+            run_live_case(
+                &mut client_a,
+                &db_url,
+                case,
+                PgLockMode::ShareUpdateExclusive,
+                false,
+            );
+        }
+        println!("concurrent_probe iteration {iter}/10 passed (4/4 CONCURRENTLY cases)");
+    }
+}
+
+#[test]
 #[ignore]
 fn live_pg_locks_and_relfilenode_match_all_60_ddl_cases() {
     let db_url = std::env::var("DATABASE_URL")
@@ -78,7 +151,8 @@ fn live_pg_locks_and_relfilenode_match_all_60_ddl_cases() {
     println!("=== Live PostgreSQL {server_ver} ({pg_ver:?}) empirical 60-DDL matrix ===");
 
     // Regression: naive BEGIN rejects CONCURRENTLY with SQLSTATE 25001,
-    // while our 2-session WaitForOlderSnapshots probe captures granted ShareUpdateExclusiveLock.
+    // while our 2-session REPEATABLE READ snapshot-pinning (backend_xmin) + AccessShareLock probe
+    // captures granted ShareUpdateExclusiveLock across CREATE/DROP/REINDEX CONCURRENTLY.
     reset_and_seed(&mut client);
     client.batch_execute("BEGIN;").unwrap();
     let naive_err = client
@@ -177,12 +251,7 @@ fn run_live_case(
         }
         ExecMode::ConcurrentSnapshot { probe_sql } => {
             let (oid, _, before_node, watched_oids) = snapshot_rel(client, case.inspect_rel);
-            client
-                .batch_execute(&format!(
-                    "BEGIN; SELECT count(*) FROM {}; INSERT INTO sentinel_tx VALUES (1);",
-                    case.inspect_rel
-                ))
-                .unwrap();
+            open_concurrent_probe_tx(client, case.inspect_rel);
             let (tx, rx) = mpsc::channel();
             let (url, sql) = (db_url.to_string(), probe_sql.to_string());
             let handle = std::thread::spawn(move || {

@@ -7,7 +7,6 @@ pub fn reset_and_seed(client: &mut Client) {
         .batch_execute(
             "RESET ALL; DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;
              CREATE SEQUENCE u_seq;
-             CREATE TABLE sentinel_tx (id int);
              CREATE TABLE users (id int, email text, code varchar(32), age int, payload text, first_n text, last_n text, legacy_flag boolean);
              INSERT INTO users VALUES (1, 'a@b.c', 'abc', 30, '{\"k\":1}', 'Ada', 'Lovelace', false);
              CREATE UNIQUE INDEX idx_users_id_uq ON users (id);
@@ -101,4 +100,14 @@ pub fn poll_lock(
         std::thread::sleep(Duration::from_millis(10));
     }
     panic!("case {case_id}: timed out waiting for pg_locks row on pid={pid_b} granted={granted}");
+}
+
+pub fn concurrent_probe_setup_sql(inspect_rel: &str) -> String {
+    format!("BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) FROM {inspect_rel};")
+}
+
+pub fn open_concurrent_probe_tx(client: &mut Client, inspect_rel: &str) {
+    client
+        .batch_execute(&concurrent_probe_setup_sql(inspect_rel))
+        .unwrap();
 }

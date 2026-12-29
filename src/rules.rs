@@ -40,6 +40,7 @@ pub fn analyze_sql_with_catalog(
         statements,
         hazards,
         parse_errors: Vec::new(),
+        warnings: Vec::new(),
     })
 }
 

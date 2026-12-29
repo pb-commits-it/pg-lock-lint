@@ -1,0 +1,25 @@
+{
+  "benchmark": "cli_sarif_end_to_end",
+  "command": "pg-lock-lint check <61-file-corpus> --pg 17 --format sarif",
+  "ddl_cases": 60,
+  "files_count": 61,
+  "host": {
+    "cpu_model": "AMD Ryzen 7 9700X 8-Core Processor",
+    "gpu": "not measured",
+    "hardware_threads": 16,
+    "loadavg_1m": 26.84,
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+  },
+  "latency_ms": {
+    "max": 21.06,
+    "min": 4.65,
+    "p50": 7.7,
+    "p95": 15.98
+  },
+  "measured_runs": 200,
+  "percentile_method": "linear_midpoint_p50_nearest_rank_p95",
+  "pg_version": "17",
+  "sarif_results_count": 32,
+  "sarif_version": "2.1.0",
+  "warmup_runs": 10
+}
