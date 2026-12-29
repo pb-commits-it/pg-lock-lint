@@ -7,8 +7,10 @@ use common::pg_probe::{
 use common::{ExecMode, LiveCase, LIVE_BASELINE_SCHEMA, LIVE_CASES_60};
 use pg_lock_lint::{analyze_migrations, PgLockMode, PgVersion, TrafficProfile};
 use postgres::{error::SqlState, Client, NoTls};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex};
 use std::time::Duration;
+
+static LIVE_PG_TEST_MUTEX: Mutex<()> = Mutex::new(());
 
 #[test]
 fn release_package_has_svg_plates_readme_and_local_verification() {
@@ -77,6 +79,7 @@ fn concurrent_probe_sql_uses_repeatable_read_and_relation_read() {
 #[test]
 #[ignore]
 fn concurrent_probe_pins_backend_xmin_while_idle_and_survives_10_iterations() {
+    let _live_guard = LIVE_PG_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let db_url = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "postgres://postgres:testpassword@127.0.0.1:5432/postgres".to_string());
     let mut client_a = Client::connect(&db_url, NoTls).expect("connect client_a");
@@ -132,6 +135,7 @@ fn concurrent_probe_pins_backend_xmin_while_idle_and_survives_10_iterations() {
 #[test]
 #[ignore]
 fn live_pg_locks_and_relfilenode_match_all_60_ddl_cases() {
+    let _live_guard = LIVE_PG_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let db_url = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "postgres://postgres:testpassword@127.0.0.1:5432/postgres".to_string());
     let mut client = Client::connect(&db_url, NoTls).expect("connect DATABASE_URL");

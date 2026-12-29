@@ -99,7 +99,7 @@ cargo build --release --locked
 docker run -d --name pg-lock-lint-pg17 \
   -e POSTGRES_PASSWORD=testpassword -p 127.0.0.1:55417:5432 postgres:17-alpine
 DATABASE_URL="postgres://postgres:testpassword@127.0.0.1:55417/postgres" \
-  cargo test --test live_pg_locks_matrix --locked -- --ignored --nocapture
+  cargo test --test live_pg_locks_matrix --locked -- --ignored --test-threads=1 --nocapture
 docker rm -f pg-lock-lint-pg17
 ```
 
