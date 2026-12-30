@@ -25,12 +25,26 @@ fi
 
 TARGET_DIR="${CARGO_TARGET_DIR:-${ROOT}/target}"
 OUT_PATH="${ROOT}/benches/results.json"
+OUT_V02_PATH="${ROOT}/benches/results_v02.json"
 
-cargo build --release --locked --bin pg-lock-lint --example bench_cli_sarif
+cargo build --release --offline --locked --bin pg-lock-lint --example bench_cli_sarif
 
-"${TARGET_DIR}/release/examples/bench_cli_sarif" \
-  --bin "${TARGET_DIR}/release/pg-lock-lint" \
-  --out "${OUT_PATH}" \
-  --runs 200 \
-  --warmup 10 \
-  "$@"
+if [ "$#" -gt 0 ]; then
+  "${TARGET_DIR}/release/examples/bench_cli_sarif" \
+    --bin "${TARGET_DIR}/release/pg-lock-lint" \
+    "$@"
+else
+  "${TARGET_DIR}/release/examples/bench_cli_sarif" \
+    --suite v01-check \
+    --bin "${TARGET_DIR}/release/pg-lock-lint" \
+    --out "${OUT_PATH}" \
+    --runs 200 \
+    --warmup 10
+
+  "${TARGET_DIR}/release/examples/bench_cli_sarif" \
+    --suite v02-scan \
+    --bin "${TARGET_DIR}/release/pg-lock-lint" \
+    --out "${OUT_V02_PATH}" \
+    --runs 200 \
+    --warmup 10
+fi

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" width="1120" height="560" role="img" aria-labelledby="pgl-title-light pgl-desc-light">
   <title id="pgl-title-light">pg-lock-lint Architecture and Measured PostgreSQL 14-17 Lock Queue Results</title>
-  <desc id="pgl-desc-light">Static PostgreSQL 14-17 DDL lock and heap-rewrite pipeline on the left; discrete-event ProcSleep wait-queue pileup measurements (930 stalled queries without lock_timeout versus 31 with 50 ms lock_timeout and 0 with CONCURRENTLY) and 240/240 live PostgreSQL 14-17 verification results on the right.</desc>
+  <desc id="pgl-desc-light">Static PostgreSQL 14-17 DDL lock and heap-rewrite pipeline on the left; discrete-event ProcSleep wait-queue pileup measurements (930 stalled queries without lock_timeout versus 31 with 50 ms lock_timeout and 0 with CONCURRENTLY) and 316/316 live PostgreSQL 14-17 verification results on the right.</desc>
   <metadata id="pgl-font-licenses">
 Embedded Latin WOFF2 Font Notices (SIL Open Font License, Version 1.1):
 - Instrument Serif (weight 400, 220-glyph subset): Copyright 2022 The Instrument Serif Project Authors (https://github.com/Instrument/instrument-serif)
@@ -120,8 +120,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   <!-- Header -->
   <text x="44" y="57" class="serif" font-size="30">pg-lock-lint</text>
   <text x="230" y="55" class="sans muted" font-size="12.5" font-weight="500">PostgreSQL 14–17 DDL Lock, Heap-Rewrite &amp; ProcSleep Queue Simulator</text>
-  <text x="1076" y="45" text-anchor="end" class="mono muted" font-size="11">PG 14.25 · 15.20 · 16.16 · 17.12  |  REV 0.1.0</text>
-  <text x="1076" y="64" text-anchor="end" class="mono cyano" font-size="11" font-weight="600">240 / 240 LIVE PG_LOCKS VERIFIED  |  DRAWN P.E.B.</text>
+  <text x="1076" y="45" text-anchor="end" class="mono muted" font-size="11">PG 14.25 · 15.20 · 16.16 · 17.12  |  REV 0.2.0</text>
+  <text x="1076" y="64" text-anchor="end" class="mono cyano" font-size="11" font-weight="600">316 / 316 LIVE PG_LOCKS VERIFIED  |  DRAWN P.E.B.</text>
   <line x1="24" y1="80" x2="1096" y2="80" class="frame"/>
 
   <!-- Vertical divider -->
@@ -156,15 +156,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   <polygon points="244,356 252,356 248,361" fill="#1F3FA8"/>
 
   <rect x="44" y="361" width="408" height="70" fill="#F5F3EE" stroke="#1F3FA8" stroke-width="1.25"/>
-  <text x="58" y="386" class="sans" font-size="13" font-weight="600">4. Rules PGL001–PGL014 + Safe AST Deparser</text>
+  <text x="58" y="386" class="sans" font-size="13" font-weight="600">4. Rules PGL001–PGL017 + Safe AST Deparser</text>
   <text x="58" y="402" class="mono muted" font-size="10.5">CONCURRENTLY / NOT VALID · dual-write trigger</text>
   <text x="58" y="416" class="mono cyano" font-size="10.5">OASIS SARIF v2.1.0 · GitHub PR Markdown · JSON · CLI</text>
 
   <!-- Measured CPU Latency Readout -->
   <rect x="44" y="442" width="408" height="88" fill="#E5E2DC" stroke="#C8C4BC"/>
-  <text x="58" y="465" class="mono muted" font-size="10" font-weight="600">61-FILE CLI + SARIF LATENCY (n = 200, HOST LOADAVG 26.84)</text>
-  <text x="58" y="492" class="mono" font-size="20" font-weight="600">7.70 ms <tspan font-size="11" font-weight="500" class="muted">p50</tspan></text>
-  <text x="206" y="489" class="mono muted" font-size="10.5">min 4.65 · p95 15.98 · max 21.06 ms</text>
+  <text x="58" y="465" class="mono muted" font-size="10" font-weight="600">61-FILE CLI + SARIF LATENCY (n = 200, HOST LOADAVG 41.63)</text>
+  <text x="58" y="492" class="mono" font-size="20" font-weight="600">3.51 ms <tspan font-size="11" font-weight="500" class="muted">p50</tspan></text>
+  <text x="206" y="489" class="mono muted" font-size="10.5">min 3.06 · p95 6.43 · max 15.86 ms</text>
   <text x="58" y="514" class="mono muted" font-size="9.5">CPU: AMD Ryzen 7 9700X (8C/16T) · GPU: not measured</text>
 
   <!-- Right Column: Hero Chart -->
@@ -212,27 +212,27 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
   <!-- Bottom Right: Live Empirical Verification Matrix -->
   <line x1="490" y1="390" x2="1076" y2="390" class="rule"/>
-  <text x="490" y="410" class="mono cyano" font-size="11" font-weight="600" letter-spacing="0.8">EMPIRICAL PG_LOCKS &amp; RELFILENODE MATRIX (60 DDL SHAPES, POSTGRESQL 14–17)</text>
+  <text x="490" y="410" class="mono cyano" font-size="11" font-weight="600" letter-spacing="0.8">EMPIRICAL PG_LOCKS &amp; RELFILENODE MATRIX (79 DDL SHAPES, POSTGRESQL 14–17)</text>
 
   <rect x="490" y="422" width="138" height="80" fill="#F5F3EE" stroke="#1F3FA8"/>
   <text x="504" y="446" class="mono muted" font-size="10.5">PostgreSQL 14.25</text>
-  <text x="504" y="470" class="mono cyano" font-size="18" font-weight="600">60 / 60</text>
-  <text x="504" y="487" class="mono muted" font-size="10">matched · 5.02 s</text>
+  <text x="504" y="470" class="mono cyano" font-size="18" font-weight="600">79 / 79</text>
+  <text x="504" y="487" class="mono muted" font-size="10">matched · 3.87 s</text>
 
   <rect x="636" y="422" width="138" height="80" fill="#F5F3EE" stroke="#1F3FA8"/>
   <text x="650" y="446" class="mono muted" font-size="10.5">PostgreSQL 15.20</text>
-  <text x="650" y="470" class="mono cyano" font-size="18" font-weight="600">60 / 60</text>
-  <text x="650" y="487" class="mono muted" font-size="10">matched · 3.58 s</text>
+  <text x="650" y="470" class="mono cyano" font-size="18" font-weight="600">79 / 79</text>
+  <text x="650" y="487" class="mono muted" font-size="10">matched · 10.52 s</text>
 
   <rect x="782" y="422" width="138" height="80" fill="#F5F3EE" stroke="#1F3FA8"/>
   <text x="796" y="446" class="mono muted" font-size="10.5">PostgreSQL 16.16</text>
-  <text x="796" y="470" class="mono cyano" font-size="18" font-weight="600">60 / 60</text>
-  <text x="796" y="487" class="mono muted" font-size="10">matched · 3.10 s</text>
+  <text x="796" y="470" class="mono cyano" font-size="18" font-weight="600">79 / 79</text>
+  <text x="796" y="487" class="mono muted" font-size="10">matched · 11.94 s</text>
 
   <rect x="928" y="422" width="148" height="80" fill="#F5F3EE" stroke="#1F3FA8"/>
   <text x="942" y="446" class="mono muted" font-size="10.5">PostgreSQL 17.12</text>
-  <text x="942" y="470" class="mono cyano" font-size="18" font-weight="600">60 / 60</text>
-  <text x="942" y="487" class="mono muted" font-size="10">matched · 1.76 s</text>
+  <text x="942" y="470" class="mono cyano" font-size="18" font-weight="600">79 / 79</text>
+  <text x="942" y="487" class="mono muted" font-size="10">matched · 2.98 s</text>
 
   <text x="490" y="524" class="mono muted" font-size="9.5">Method: BEGIN..ROLLBACK pg_locks + 2-session snapshot/VACUUM probes; pre/post relfilenode diff.</text>
 </svg>

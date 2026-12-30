@@ -1,0 +1,27 @@
+{
+  "active_results_count": 1,
+  "benchmark": "cli_v02_scan_baseline_sarif",
+  "command": "pg-lock-lint scan <21-file-flyway-corpus> --framework flyway --baseline <base.sarif> --pg 17 --format sarif",
+  "files_count": 21,
+  "host": {
+    "cpu_model": "AMD Ryzen 7 9700X 8-Core Processor",
+    "gpu": "not measured",
+    "hardware_threads": 16,
+    "loadavg_1m": 41.63,
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+  },
+  "latency_ms": {
+    "max": 5.12,
+    "min": 2.73,
+    "p50": 2.96,
+    "p95": 4.71
+  },
+  "measured_runs": 200,
+  "percentile_method": "linear_midpoint_p50_nearest_rank_p95",
+  "pg_version": "17",
+  "sarif_results_count": 15,
+  "sarif_version": "2.1.0",
+  "suppressed_count": 14,
+  "v02_cases": 20,
+  "warmup_runs": 10
+}

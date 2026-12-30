@@ -7,14 +7,14 @@
     "cpu_model": "AMD Ryzen 7 9700X 8-Core Processor",
     "gpu": "not measured",
     "hardware_threads": 16,
-    "loadavg_1m": 26.84,
+    "loadavg_1m": 41.63,
     "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)"
   },
   "latency_ms": {
-    "max": 21.06,
-    "min": 4.65,
-    "p50": 7.7,
-    "p95": 15.98
+    "max": 15.86,
+    "min": 3.06,
+    "p50": 3.51,
+    "p95": 6.43
   },
   "measured_runs": 200,
   "percentile_method": "linear_midpoint_p50_nearest_rank_p95",

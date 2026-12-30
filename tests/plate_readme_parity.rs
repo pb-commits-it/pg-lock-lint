@@ -1562,3 +1562,102 @@ fn test_no_banned_internal_codenames_in_tracked_files() {
         "retired internal codename found in tracked files: {hits:?}"
     );
 }
+
+#[test]
+fn test_v02_benchmark_receipt_exists_and_matches_readme() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let verify_sh =
+        std::fs::read_to_string(root.join("scripts/verify.sh")).expect("scripts/verify.sh");
+    assert!(
+        verify_sh.contains("--offline --locked"),
+        "scripts/verify.sh must enforce --offline --locked"
+    );
+    let bench_sh =
+        std::fs::read_to_string(root.join("scripts/bench.sh")).expect("scripts/bench.sh");
+    assert!(
+        bench_sh.contains("--offline --locked"),
+        "scripts/bench.sh must enforce --offline --locked"
+    );
+
+    let receipt_raw = std::fs::read_to_string(root.join("benches/results_v02.json"))
+        .expect("benches/results_v02.json must exist");
+    let doc: serde_json::Value =
+        serde_json::from_str(&receipt_raw).expect("benches/results_v02.json must be valid JSON");
+
+    assert_eq!(
+        doc["benchmark"].as_str(),
+        Some("cli_v02_scan_baseline_sarif")
+    );
+    assert_eq!(doc["measured_runs"].as_u64(), Some(200));
+    assert!(doc["warmup_runs"].as_u64().is_some_and(|w| w >= 1));
+    assert_eq!(
+        doc["percentile_method"].as_str(),
+        Some("linear_midpoint_p50_nearest_rank_p95")
+    );
+    assert_eq!(doc["host"]["gpu"].as_str(), Some("not measured"));
+    assert!(doc["suppressed_count"].as_u64().is_some_and(|n| n >= 1));
+    assert_eq!(doc["active_results_count"].as_u64(), Some(1));
+
+    let p50 = format!(
+        "{:.2}",
+        doc["latency_ms"]["p50"].as_f64().expect("latency_ms.p50")
+    );
+    let min = format!(
+        "{:.2}",
+        doc["latency_ms"]["min"].as_f64().expect("latency_ms.min")
+    );
+    let p95 = format!(
+        "{:.2}",
+        doc["latency_ms"]["p95"].as_f64().expect("latency_ms.p95")
+    );
+    let max = format!(
+        "{:.2}",
+        doc["latency_ms"]["max"].as_f64().expect("latency_ms.max")
+    );
+    let loadavg = format!(
+        "{:.2}",
+        doc["host"]["loadavg_1m"].as_f64().expect("host.loadavg_1m")
+    );
+
+    let readme = std::fs::read_to_string(root.join("README.md")).expect("README.md must exist");
+    let plain = readme.replace(['`', '*'], "");
+    assert!(
+        readme.contains("benches/results_v02.json"),
+        "README.md must reference benches/results_v02.json"
+    );
+    assert!(
+        plain.contains(&format!("{p50} ms p50")),
+        "README.md missing v0.2 p50 {p50} ms from benches/results_v02.json"
+    );
+    assert!(
+        plain.contains(&format!("{min} ms min")),
+        "README.md missing v0.2 min {min} ms from benches/results_v02.json"
+    );
+    assert!(
+        plain.contains(&format!("{p95} ms p95")),
+        "README.md missing v0.2 p95 {p95} ms from benches/results_v02.json"
+    );
+    assert!(
+        plain.contains(&format!("{max} ms max")),
+        "README.md missing v0.2 max {max} ms from benches/results_v02.json"
+    );
+    assert!(
+        plain.contains(&format!("loadavg {loadavg}")),
+        "README.md missing v0.2 loadavg {loadavg} from benches/results_v02.json"
+    );
+}
+
+#[test]
+fn test_no_dot_github_tracked_paths() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let tracked = collect_repo_files(root);
+    let github_paths: Vec<String> = tracked
+        .iter()
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .filter(|p| p == ".github" || p.starts_with(".github/"))
+        .collect();
+    assert!(
+        github_paths.is_empty(),
+        "no tracked paths under .github/ are permitted: {github_paths:?}"
+    );
+}

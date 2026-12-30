@@ -4,6 +4,20 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
 
+NO_FETCH=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --no-fetch)
+      NO_FETCH=1
+      shift
+      ;;
+    *)
+      echo "usage: $0 [--no-fetch]" >&2
+      exit 2
+      ;;
+  esac
+done
+
 BIN_DIR="${ROOT}/.toolchain/bin"
 mkdir -p "${BIN_DIR}"
 export PATH="${BIN_DIR}:${HOME}/.cargo/bin:${PATH}"
@@ -32,6 +46,10 @@ ensure_gitleaks() {
   if bin_hash_matches "${bin}" "${GITLEAKS_BIN_SHA}"; then
     return 0
   fi
+  if [ "${NO_FETCH}" -eq 1 ]; then
+    echo "gitleaks not cached at ${bin} (--no-fetch refuses download)" >&2
+    return 1
+  fi
   local tmp
   tmp="$(mktemp -d)"
   TMP_DIRS+=("${tmp}")
@@ -40,7 +58,10 @@ ensure_gitleaks() {
   printf '%s  %s\n' "${GITLEAKS_SHA}" "${tmp}/gitleaks.tgz" | sha256sum --strict -c - >/dev/null
   local member
   member="$(tar -tzf "${tmp}/gitleaks.tgz" | grep -E '(^|/)gitleaks$' | head -n 1)"
-  [ -n "${member}" ] || { echo "gitleaks binary not found in archive" >&2; return 1; }
+  if [ -z "${member}" ]; then
+    echo "gitleaks binary not found in archive" >&2
+    return 1
+  fi
   tar -xzf "${tmp}/gitleaks.tgz" -O "${member}" > "${tmp}/gitleaks"
   chmod +x "${tmp}/gitleaks"
   bin_hash_matches "${tmp}/gitleaks" "${GITLEAKS_BIN_SHA}"
@@ -52,6 +73,10 @@ ensure_cargo_audit() {
   if bin_hash_matches "${bin}" "${CARGO_AUDIT_BIN_SHA}"; then
     return 0
   fi
+  if [ "${NO_FETCH}" -eq 1 ]; then
+    echo "cargo-audit not cached at ${bin} (--no-fetch refuses download)" >&2
+    return 1
+  fi
   local tmp
   tmp="$(mktemp -d)"
   TMP_DIRS+=("${tmp}")
@@ -60,7 +85,10 @@ ensure_cargo_audit() {
   printf '%s  %s\n' "${CARGO_AUDIT_SHA}" "${tmp}/cargo-audit.tgz" | sha256sum --strict -c - >/dev/null
   local member
   member="$(tar -tzf "${tmp}/cargo-audit.tgz" | grep -E '(^|/)cargo-audit$' | head -n 1)"
-  [ -n "${member}" ] || { echo "cargo-audit binary not found in archive" >&2; return 1; }
+  if [ -z "${member}" ]; then
+    echo "cargo-audit binary not found in archive" >&2
+    return 1
+  fi
   tar -xzf "${tmp}/cargo-audit.tgz" -O "${member}" > "${tmp}/cargo-audit"
   chmod +x "${tmp}/cargo-audit"
   bin_hash_matches "${tmp}/cargo-audit" "${CARGO_AUDIT_BIN_SHA}"
@@ -76,6 +104,10 @@ gitleaks git --redact --exit-code 1 --no-banner .
 gitleaks dir --redact --exit-code 1 --no-banner .
 
 echo "==> RustSec dependency audit (cargo-audit)"
-cargo-audit audit --deny warnings
+if [ "${NO_FETCH}" -eq 1 ]; then
+  cargo-audit audit --no-fetch --deny warnings
+else
+  cargo-audit audit --deny warnings
+fi
 
 echo "security.sh: ALL CHECKS PASSED"
