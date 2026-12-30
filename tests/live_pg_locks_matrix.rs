@@ -1,10 +1,13 @@
 mod common;
 
 use common::pg_probe::{
-    concurrent_probe_setup_sql, open_concurrent_probe_tx, poll_lock, query_relfilenode,
-    query_strongest_lock, reset_and_seed, snapshot_rel,
+    concurrent_probe_setup_sql, open_concurrent_probe_tx, poll_lock, query_all_granted_locks,
+    query_lock_timeout, query_relfilenode, query_strongest_lock, reset_and_seed, snapshot_rel,
 };
-use common::{ExecMode, LiveCase, LIVE_BASELINE_SCHEMA, LIVE_CASES_60};
+use common::{
+    ExecMode, LiveCase, LiveV02Case, V02ExecMode, LIVE_BASELINE_SCHEMA, LIVE_CASES_60,
+    LIVE_CASES_V02,
+};
 use pg_lock_lint::{analyze_migrations, PgLockMode, PgVersion, TrafficProfile};
 use postgres::{error::SqlState, Client, NoTls};
 use std::sync::{mpsc, Mutex};
@@ -332,6 +335,348 @@ fn run_live_case(
                 case.id
             );
             client.batch_execute("ROLLBACK;").unwrap();
+        }
+    }
+}
+
+#[test]
+fn v02_live_cases_static_predictions_and_parseable_recipes() {
+    assert_eq!(LIVE_CASES_V02.len(), 19);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_dir =
+        std::env::temp_dir().join(format!("pgl_v02_static_{}_{}", std::process::id(), nanos));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let schema_path = tmp_dir.join("000_schema.sql");
+    let case_path = tmp_dir.join("001_case.sql");
+    std::fs::write(&schema_path, LIVE_BASELINE_SCHEMA).unwrap();
+
+    for ver in [
+        PgVersion::V14,
+        PgVersion::V15,
+        PgVersion::V16,
+        PgVersion::V17,
+    ] {
+        for case in &LIVE_CASES_V02 {
+            std::fs::write(&case_path, case.lint_sql).unwrap();
+            let rep = analyze_migrations(
+                &[schema_path.as_path(), case_path.as_path()],
+                ver,
+                TrafficProfile::default(),
+            )
+            .unwrap_or_else(|e| panic!("{} ({ver:?}) static parse failed: {e}", case.id));
+            assert!(
+                rep.parse_errors.is_empty(),
+                "{} unexpected parse_errors: {:?}",
+                case.id,
+                rep.parse_errors
+            );
+
+            let got_rules: Vec<&str> = rep.hazards.iter().map(|h| h.rule_id).collect();
+            assert_eq!(
+                got_rules.as_slice(),
+                case.expected_rules,
+                "{} ({ver:?}) rule set mismatch",
+                case.id
+            );
+
+            for h in &rep.hazards {
+                for step in &h.safe_recipe_sql {
+                    pg_query::parse(step)
+                        .unwrap_or_else(|e| panic!("{} invalid recipe SQL `{step}`: {e}", case.id));
+                }
+            }
+
+            if !case.expected_rules.is_empty() {
+                let strongest_hazard_lock = rep.hazards.iter().map(|h| h.max_lock).max().unwrap();
+                let any_rewrite = rep.hazards.iter().any(|h| h.rewrites_heap);
+                assert_eq!(
+                    strongest_hazard_lock, case.expected_lock,
+                    "{} ({ver:?}) hazard lock mismatch",
+                    case.id
+                );
+                assert_eq!(
+                    any_rewrite, case.rewrites_heap,
+                    "{} ({ver:?}) hazard rewrite mismatch",
+                    case.id
+                );
+            } else if matches!(case.mode, V02ExecMode::TxSavepointRollback { .. }) {
+                let held = rep
+                    .tx_lock_graphs
+                    .last()
+                    .and_then(|g| g.held_locks.get(case.inspect_rel))
+                    .copied();
+                assert_eq!(
+                    held,
+                    Some(case.expected_lock),
+                    "{} ({ver:?}) post-savepoint held lock mismatch",
+                    case.id
+                );
+            } else {
+                let obs = rep
+                    .statements
+                    .iter()
+                    .rfind(|s| s.max_lock.is_some())
+                    .unwrap_or_else(|| panic!("{} recorded no DDL lock", case.id));
+                assert_eq!(
+                    obs.max_lock,
+                    Some(case.expected_lock),
+                    "{} ({ver:?}) obs lock mismatch",
+                    case.id
+                );
+                assert_eq!(
+                    obs.rewrites_heap, case.rewrites_heap,
+                    "{} ({ver:?}) obs rewrite mismatch",
+                    case.id
+                );
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+#[ignore]
+fn live_pg_locks_and_relfilenode_match_all_v02_tx_and_compound_cases() {
+    let _live_guard = LIVE_PG_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+    let db_url = std::env::var("DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://postgres:testpassword@127.0.0.1:5432/postgres".to_string());
+    let mut client = Client::connect(&db_url, NoTls).expect("connect DATABASE_URL");
+    let server_ver: String = client.query_one("SHOW server_version", &[]).unwrap().get(0);
+    let ver_num: i32 = client
+        .query_one("SHOW server_version_num", &[])
+        .unwrap()
+        .get::<_, String>(0)
+        .parse()
+        .unwrap();
+    let pg_ver = match ver_num / 10_000 {
+        14 => PgVersion::V14,
+        15 => PgVersion::V15,
+        16 => PgVersion::V16,
+        _ => PgVersion::V17,
+    };
+    println!("=== Live PostgreSQL {server_ver} ({pg_ver:?}) empirical 19-case v0.2 matrix ===");
+
+    let tmp_dir = std::env::temp_dir().join(format!("pgl_live_v02_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let schema_path = tmp_dir.join("000_schema.sql");
+    let case_path = tmp_dir.join("001_case.sql");
+    std::fs::write(&schema_path, LIVE_BASELINE_SCHEMA).unwrap();
+
+    let mut matched = 0usize;
+    for case in &LIVE_CASES_V02 {
+        std::fs::write(&case_path, case.lint_sql).unwrap();
+        let rep = analyze_migrations(
+            &[schema_path.as_path(), case_path.as_path()],
+            pg_ver,
+            TrafficProfile::default(),
+        )
+        .unwrap_or_else(|e| panic!("{} static parse failed: {e}", case.id));
+        let got_rules: Vec<&str> = rep.hazards.iter().map(|h| h.rule_id).collect();
+        assert_eq!(
+            got_rules.as_slice(),
+            case.expected_rules,
+            "{} rules",
+            case.id
+        );
+
+        run_live_v02_case(&mut client, case);
+        matched += 1;
+    }
+
+    // Deterministic 2-session ProcSleep blocking proof for PGL015:
+    // Session A holds AccessExclusiveLock from ALTER TABLE across subsequent UPDATE;
+    // Session B queues SELECT count(*) FROM users and poll_lock observes granted = false.
+    reset_and_seed(&mut client);
+    let (_, _, _, watched_oids) = snapshot_rel(&mut client, "users");
+    client
+        .batch_execute(
+            "BEGIN; SET LOCAL lock_timeout = '2s'; ALTER TABLE users ADD COLUMN bio text; UPDATE users SET bio = 'ok' WHERE id = 1;",
+        )
+        .unwrap();
+    let (tx, rx) = mpsc::channel();
+    let url = db_url.clone();
+    let handle = std::thread::spawn(move || {
+        let mut cb = Client::connect(&url, NoTls).unwrap();
+        let pid: i32 = cb.query_one("SELECT pg_backend_pid()", &[]).unwrap().get(0);
+        tx.send(pid).unwrap();
+        cb.query_one("SELECT count(*) FROM users", &[])
+            .map(|r| r.get::<_, i64>(0))
+    });
+    let pid_b = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let blocked_mode = poll_lock(&mut client, pid_b, &watched_oids, false, 999);
+    assert_eq!(
+        blocked_mode,
+        PgLockMode::AccessShare,
+        "Session B SELECT must block in ProcSleep waiting for AccessShareLock behind Session A's post-DDL DML hold"
+    );
+    client.batch_execute("ROLLBACK;").unwrap();
+    let row_count = handle
+        .join()
+        .unwrap()
+        .expect("Session B SELECT completes after release");
+    assert_eq!(row_count, 1);
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    println!(
+        "=== Verified {matched}/19 v0.2 tx/compound cases + 2-session PGL015 ProcSleep proof on PG {server_ver} (0 discrepancies) ==="
+    );
+    assert_eq!(matched, 19);
+}
+
+fn run_live_v02_case(client: &mut Client, case: &LiveV02Case) {
+    reset_and_seed(client);
+    match case.mode {
+        V02ExecMode::Tx {
+            pre_sql,
+            in_tx_pre,
+            probe_sql,
+        } => {
+            if !pre_sql.is_empty() {
+                client
+                    .batch_execute(pre_sql)
+                    .unwrap_or_else(|e| panic!("{} pre: {e}", case.id));
+            }
+            let (oid, is_heap, before_node, watched_oids) = snapshot_rel(client, case.inspect_rel);
+            client.batch_execute("BEGIN;").unwrap();
+            if !in_tx_pre.is_empty() {
+                client
+                    .batch_execute(in_tx_pre)
+                    .unwrap_or_else(|e| panic!("{} tx_pre: {e}", case.id));
+            }
+            client
+                .batch_execute(probe_sql)
+                .unwrap_or_else(|e| panic!("{} probe: {e}", case.id));
+            let live_lock = query_strongest_lock(client, None, &watched_oids, true)
+                .unwrap_or_else(|| panic!("{} granted no lock on {}", case.id, case.inspect_rel));
+            let after_node = query_relfilenode(client, oid);
+            client.batch_execute("ROLLBACK;").unwrap();
+            let live_rewrite = is_heap && after_node.is_some_and(|a| a != before_node);
+            assert_eq!(
+                live_lock, case.expected_lock,
+                "{} live lock mismatch",
+                case.id
+            );
+            assert_eq!(
+                live_rewrite, case.rewrites_heap,
+                "{} live relfilenode mismatch",
+                case.id
+            );
+        }
+        V02ExecMode::TxUpgrade {
+            in_tx_pre,
+            step1_sql,
+            step1_lock,
+            step2_sql,
+            step2_required_locks,
+        } => {
+            let (oid, is_heap, before_node, watched_oids) = snapshot_rel(client, case.inspect_rel);
+            client.batch_execute("BEGIN;").unwrap();
+            if !in_tx_pre.is_empty() {
+                client.batch_execute(in_tx_pre).unwrap();
+            }
+            client
+                .batch_execute(step1_sql)
+                .unwrap_or_else(|e| panic!("{} step1: {e}", case.id));
+            let lock1 = query_strongest_lock(client, None, &watched_oids, true)
+                .unwrap_or_else(|| panic!("{} step1 granted no lock", case.id));
+            assert_eq!(lock1, step1_lock, "{} step1 lock mismatch", case.id);
+
+            client
+                .batch_execute(step2_sql)
+                .unwrap_or_else(|e| panic!("{} step2: {e}", case.id));
+            let granted = query_all_granted_locks(client, &watched_oids);
+            let after_node = query_relfilenode(client, oid);
+            client.batch_execute("ROLLBACK;").unwrap();
+            for req in step2_required_locks {
+                assert!(
+                    granted.contains(req),
+                    "{} missing upgraded lock {req:?} in granted set {granted:?}",
+                    case.id
+                );
+            }
+            let live_rewrite = is_heap && after_node.is_some_and(|a| a != before_node);
+            assert_eq!(live_rewrite, case.rewrites_heap, "{} rewrite", case.id);
+        }
+        V02ExecMode::TxCrossTable {
+            in_tx_pre,
+            probe_sql,
+            second_rel,
+            second_lock,
+        } => {
+            let (_, _, _, watched1) = snapshot_rel(client, case.inspect_rel);
+            let (_, _, _, watched2) = snapshot_rel(client, second_rel);
+            client.batch_execute("BEGIN;").unwrap();
+            if !in_tx_pre.is_empty() {
+                client.batch_execute(in_tx_pre).unwrap();
+            }
+            client
+                .batch_execute(probe_sql)
+                .unwrap_or_else(|e| panic!("{} probe: {e}", case.id));
+            let lock1 = query_strongest_lock(client, None, &watched1, true)
+                .unwrap_or_else(|| panic!("{} no lock on {}", case.id, case.inspect_rel));
+            let lock2 = query_strongest_lock(client, None, &watched2, true)
+                .unwrap_or_else(|| panic!("{} no lock on {}", case.id, second_rel));
+            client.batch_execute("ROLLBACK;").unwrap();
+            assert_eq!(lock1, case.expected_lock, "{} rel1 lock", case.id);
+            assert_eq!(lock2, second_lock, "{} rel2 lock", case.id);
+        }
+        V02ExecMode::TxSavepointRollback {
+            in_tx_pre,
+            probe_sql,
+            strongest_after_rollback,
+        } => {
+            let (_, _, _, watched_oids) = snapshot_rel(client, case.inspect_rel);
+            client.batch_execute("BEGIN;").unwrap();
+            if !in_tx_pre.is_empty() {
+                client.batch_execute(in_tx_pre).unwrap();
+            }
+            client
+                .batch_execute(probe_sql)
+                .unwrap_or_else(|e| panic!("{} probe: {e}", case.id));
+            let strongest = query_strongest_lock(client, None, &watched_oids, true)
+                .unwrap_or_else(|| panic!("{} no lock after savepoint rollback", case.id));
+            client.batch_execute("ROLLBACK;").unwrap();
+            assert_eq!(
+                strongest, strongest_after_rollback,
+                "{} savepoint rollback must release AccessExclusiveLock",
+                case.id
+            );
+        }
+        V02ExecMode::TxTimeoutCheck {
+            pre_sql,
+            in_tx_pre,
+            probe_sql,
+            expected_show_lock_timeout,
+        } => {
+            if !pre_sql.is_empty() {
+                client.batch_execute(pre_sql).unwrap();
+            }
+            let (oid, is_heap, before_node, watched_oids) = snapshot_rel(client, case.inspect_rel);
+            client.batch_execute("BEGIN;").unwrap();
+            if !in_tx_pre.is_empty() {
+                client.batch_execute(in_tx_pre).unwrap();
+            }
+            let live_tmo = query_lock_timeout(client);
+            client
+                .batch_execute(probe_sql)
+                .unwrap_or_else(|e| panic!("{} probe: {e}", case.id));
+            let live_lock = query_strongest_lock(client, None, &watched_oids, true)
+                .unwrap_or_else(|| panic!("{} no lock on {}", case.id, case.inspect_rel));
+            let after_node = query_relfilenode(client, oid);
+            client.batch_execute("ROLLBACK;").unwrap();
+            assert_eq!(
+                live_tmo, expected_show_lock_timeout,
+                "{} SHOW lock_timeout mismatch",
+                case.id
+            );
+            assert_eq!(live_lock, case.expected_lock, "{} lock mismatch", case.id);
+            let live_rewrite = is_heap && after_node.is_some_and(|a| a != before_node);
+            assert_eq!(live_rewrite, case.rewrites_heap, "{} rewrite", case.id);
         }
     }
 }

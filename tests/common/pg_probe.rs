@@ -85,6 +85,25 @@ pub fn query_strongest_lock(
         .max()
 }
 
+pub fn query_all_granted_locks(client: &mut Client, oids: &[u32]) -> Vec<PgLockMode> {
+    let rows = client
+        .query(
+            "SELECT mode FROM pg_locks WHERE pid = pg_backend_pid() AND relation = ANY($1) AND granted = true",
+            &[&oids],
+        )
+        .unwrap();
+    rows.into_iter()
+        .filter_map(|r| PgLockMode::from_pg_name(r.get::<_, &str>(0)))
+        .collect()
+}
+
+pub fn query_lock_timeout(client: &mut Client) -> String {
+    client
+        .query_one("SHOW lock_timeout", &[])
+        .unwrap()
+        .get::<_, String>(0)
+}
+
 pub fn poll_lock(
     client: &mut Client,
     pid_b: i32,
