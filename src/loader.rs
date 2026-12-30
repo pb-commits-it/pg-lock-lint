@@ -1,10 +1,10 @@
 use crate::ast_span::MAX_SQL_BYTES;
 use crate::loader_dialects::{extract_alembic_py, extract_goose_up};
+pub use crate::scanner::{load_migration_dir, LoadedScan};
+use crate::scanner::{strip_trailing_separators, MAX_WALK_DEPTH};
 use crate::LintError;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-
-const MAX_WALK_DEPTH: usize = 64;
 
 #[derive(Clone, Debug)]
 pub struct LoadedMigration {
@@ -40,7 +40,12 @@ fn collect_files(
     if depth > MAX_WALK_DEPTH {
         return Ok(());
     }
-    let meta = match std::fs::symlink_metadata(path) {
+    let clean_path = if from_dir {
+        path.to_path_buf()
+    } else {
+        strip_trailing_separators(path)
+    };
+    let meta = match std::fs::symlink_metadata(&clean_path) {
         Ok(m) => m,
         Err(e) => {
             if from_dir {
@@ -55,9 +60,22 @@ fn collect_files(
 
     if meta.file_type().is_symlink() {
         if !from_dir {
-            if let Ok(target_meta) = std::fs::metadata(path) {
-                if target_meta.is_file() {
-                    acc.push(path.to_path_buf());
+            match std::fs::metadata(&clean_path) {
+                Ok(target_meta) if target_meta.is_dir() => {
+                    return Err(LintError::InvalidArgument(format!(
+                        "check directory root must not be a symlink: {}",
+                        path.display()
+                    )));
+                }
+                Ok(target_meta) if target_meta.is_file() => {
+                    acc.push(clean_path);
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    return Err(LintError::Io {
+                        path: path.display().to_string(),
+                        message: e.to_string(),
+                    });
                 }
             }
         }

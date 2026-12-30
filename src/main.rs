@@ -1,14 +1,18 @@
 use pg_lock_lint::render::format_report;
 use pg_lock_lint::sarif::OutputFormat;
-use pg_lock_lint::{analyze_migrations, LintError, PgVersion, TrafficProfile};
+use pg_lock_lint::scanner::{MigrationFramework, ScanOptions};
+use pg_lock_lint::{analyze_migrations, scan_migrations, LintError, PgVersion, TrafficProfile};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
 Usage:
   pg-lock-lint check <dir_or_sql...> [options]
+  pg-lock-lint scan <dir> [options]
 
 Options:
+  --framework <auto|flyway|goose|prisma|raw> Migration framework for `scan` (default: auto)
+  --allow-empty                              Allow `scan` to exit 0 with warning when 0 files/statements are found
   --pg <14|15|16|17>                         Target PostgreSQL version (default: 17)
   --format <text|json|sarif|pr-markdown>     Output format (default: text)
   --read-rps <float>                         Simulated SELECT RPS (default: 500)
@@ -17,8 +21,13 @@ Options:
   -h, --help                                 Print help
   -V, --version                              Print version";
 
+enum Subcommand {
+    Check { paths: Vec<PathBuf> },
+    Scan { dir: PathBuf, opts: ScanOptions },
+}
+
 struct CliOptions {
-    paths: Vec<PathBuf>,
+    subcommand: Subcommand,
     pg_version: PgVersion,
     format: OutputFormat,
     traffic: TrafficProfile,
@@ -51,8 +60,18 @@ fn main() -> ExitCode {
         }
     };
 
-    let path_refs: Vec<&Path> = opts.paths.iter().map(PathBuf::as_path).collect();
-    let report = match analyze_migrations(&path_refs, opts.pg_version, opts.traffic) {
+    let report = match &opts.subcommand {
+        Subcommand::Check { paths } => {
+            let path_refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+            analyze_migrations(&path_refs, opts.pg_version, opts.traffic)
+        }
+        Subcommand::Scan {
+            dir,
+            opts: scan_opts,
+        } => scan_migrations(dir, *scan_opts, opts.pg_version, opts.traffic),
+    };
+
+    let report = match report {
         Ok(r) => r,
         Err(err) => {
             eprintln!("error: {err}");
@@ -88,23 +107,46 @@ fn main() -> ExitCode {
 }
 
 fn parse_cli(args: &[String]) -> Result<Option<CliOptions>, LintError> {
-    if args.first().map(String::as_str) != Some("check") {
-        return Err(LintError::InvalidArgument(format!(
-            "unknown subcommand `{}` (expected `check`)",
-            args.first().map_or("", String::as_str)
-        )));
-    }
+    let is_scan = match args.first().map(String::as_str) {
+        Some("check") => false,
+        Some("scan") => true,
+        other => {
+            return Err(LintError::InvalidArgument(format!(
+                "unknown subcommand `{}` (expected `check` or `scan`)",
+                other.unwrap_or("")
+            )));
+        }
+    };
 
     let mut paths = Vec::new();
     let mut pg_version = PgVersion::V17;
     let mut format = OutputFormat::Text;
     let mut traffic = TrafficProfile::default();
+    let mut framework = MigrationFramework::Auto;
+    let mut allow_empty = false;
 
     let mut i = 1usize;
     while i < args.len() {
         let arg = &args[i];
         match arg.as_str() {
             "-h" | "--help" => return Ok(None),
+            "--framework" => {
+                if !is_scan {
+                    return Err(LintError::InvalidArgument(
+                        "`--framework` is only supported on `scan`".to_string(),
+                    ));
+                }
+                i += 1;
+                framework = MigrationFramework::parse(require_val(args, i, "--framework")?)?;
+            }
+            "--allow-empty" => {
+                if !is_scan {
+                    return Err(LintError::InvalidArgument(
+                        "`--allow-empty` is only supported on `scan`".to_string(),
+                    ));
+                }
+                allow_empty = true;
+            }
             "--pg" => {
                 i += 1;
                 pg_version = PgVersion::parse(require_val(args, i, "--pg")?)?;
@@ -140,14 +182,35 @@ fn parse_cli(args: &[String]) -> Result<Option<CliOptions>, LintError> {
         i += 1;
     }
 
-    if paths.is_empty() {
-        return Err(LintError::InvalidArgument(
-            "missing required <dir_or_sql...> argument".to_string(),
-        ));
-    }
+    let subcommand = if is_scan {
+        if paths.is_empty() {
+            return Err(LintError::InvalidArgument(
+                "missing required <dir> argument for `scan`".to_string(),
+            ));
+        }
+        if paths.len() > 1 {
+            return Err(LintError::InvalidArgument(
+                "`scan` accepts exactly one <dir> argument".to_string(),
+            ));
+        }
+        Subcommand::Scan {
+            dir: paths.remove(0),
+            opts: ScanOptions {
+                framework,
+                allow_empty,
+            },
+        }
+    } else {
+        if paths.is_empty() {
+            return Err(LintError::InvalidArgument(
+                "missing required <dir_or_sql...> argument".to_string(),
+            ));
+        }
+        Subcommand::Check { paths }
+    };
 
     Ok(Some(CliOptions {
-        paths,
+        subcommand,
         pg_version,
         format,
         traffic,

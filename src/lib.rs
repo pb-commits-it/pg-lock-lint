@@ -15,11 +15,13 @@ mod rules_alter;
 mod rules_constraints;
 mod rules_maint;
 pub mod sarif;
+pub mod scanner;
 pub mod tx_graph;
 
 use crate::catalog::CatalogTracker;
-use crate::loader::load_migration_inputs;
+use crate::loader::{load_migration_dir, load_migration_inputs};
 use crate::rules::analyze_sql_with_catalog;
+use crate::scanner::ScanOptions;
 use std::path::Path;
 
 #[derive(
@@ -229,6 +231,116 @@ pub fn analyze_migrations(
 
     catalog.finalize_open_tx_graph();
     tx_lock_graphs.extend(catalog.take_completed_tx_graphs());
+
+    Ok(LintReport {
+        pg_version: Some(pg_version),
+        statements,
+        hazards,
+        parse_errors,
+        warnings,
+        tx_lock_graphs,
+    })
+}
+
+pub fn scan_migrations(
+    dir: &Path,
+    opts: ScanOptions,
+    pg_version: PgVersion,
+    traffic: TrafficProfile,
+) -> Result<LintReport, LintError> {
+    let loaded = load_migration_dir(dir, opts)?;
+    let mut warnings = loaded.warnings;
+
+    if loaded.migrations.is_empty() {
+        if opts.allow_empty {
+            warnings.push(FileDiagnostic {
+                file: dir.display().to_string(),
+                message: format!(
+                    "scan discovered 0 migration files under `{}` (framework={})",
+                    dir.display(),
+                    opts.framework.as_str()
+                ),
+            });
+            return Ok(LintReport {
+                pg_version: Some(pg_version),
+                statements: Vec::new(),
+                hazards: Vec::new(),
+                parse_errors: Vec::new(),
+                warnings,
+                tx_lock_graphs: Vec::new(),
+            });
+        }
+        return Err(LintError::InvalidArgument(format!(
+            "scan discovered 0 migration files under `{}` (framework={}); pass --allow-empty to permit empty scans",
+            dir.display(),
+            opts.framework.as_str()
+        )));
+    }
+
+    let mut catalog = CatalogTracker::default();
+    let mut statements = Vec::new();
+    let mut hazards = Vec::new();
+    let mut parse_errors = Vec::new();
+    let mut tx_lock_graphs = Vec::new();
+
+    for mig in loaded.migrations {
+        catalog.finish_migration_file(mig.implicit_tx);
+        tx_lock_graphs.extend(catalog.take_completed_tx_graphs());
+        for message in mig.warnings {
+            warnings.push(FileDiagnostic {
+                file: mig.display_path.clone(),
+                message,
+            });
+        }
+        match mig.sql {
+            Ok(sql) => match analyze_sql_with_catalog(
+                &mig.display_path,
+                &sql,
+                pg_version,
+                traffic,
+                &mut catalog,
+            ) {
+                Ok(rep) => {
+                    statements.extend(rep.statements);
+                    hazards.extend(rep.hazards);
+                    warnings.extend(rep.warnings);
+                    tx_lock_graphs.extend(rep.tx_lock_graphs);
+                }
+                Err(LintError::Parse { file, message }) => {
+                    parse_errors.push(FileDiagnostic { file, message });
+                }
+                Err(other) => return Err(other),
+            },
+            Err(message) => {
+                parse_errors.push(FileDiagnostic {
+                    file: mig.display_path,
+                    message,
+                });
+            }
+        }
+    }
+
+    catalog.finalize_open_tx_graph();
+    tx_lock_graphs.extend(catalog.take_completed_tx_graphs());
+
+    if statements.is_empty() && parse_errors.is_empty() {
+        if opts.allow_empty {
+            warnings.push(FileDiagnostic {
+                file: dir.display().to_string(),
+                message: format!(
+                    "scan analyzed 0 SQL statements under `{}` (framework={})",
+                    dir.display(),
+                    opts.framework.as_str()
+                ),
+            });
+        } else {
+            return Err(LintError::InvalidArgument(format!(
+                "scan discovered files producing 0 SQL statements under `{}` (framework={}); pass --allow-empty to permit empty scans",
+                dir.display(),
+                opts.framework.as_str()
+            )));
+        }
+    }
 
     Ok(LintReport {
         pg_version: Some(pg_version),
