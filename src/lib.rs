@@ -1,4 +1,5 @@
 pub mod ast_span;
+pub mod baseline;
 pub mod catalog;
 pub mod expr_types;
 pub mod ident;
@@ -104,6 +105,8 @@ pub struct StatementHazard {
     pub simulated_blocked_queries: u64,
     pub safe_recipe_sql: Vec<String>,
     pub span: SourceSpan,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub fingerprint: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -144,6 +147,8 @@ pub struct LintReport {
     pub warnings: Vec<FileDiagnostic>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tx_lock_graphs: Vec<tx_graph::TransactionLockSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub suppressed_hazards: Vec<StatementHazard>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,6 +244,7 @@ pub fn analyze_migrations(
         parse_errors,
         warnings,
         tx_lock_graphs,
+        suppressed_hazards: Vec::new(),
     })
 }
 
@@ -268,6 +274,7 @@ pub fn scan_migrations(
                 parse_errors: Vec::new(),
                 warnings,
                 tx_lock_graphs: Vec::new(),
+                suppressed_hazards: Vec::new(),
             });
         }
         return Err(LintError::InvalidArgument(format!(
@@ -349,5 +356,6 @@ pub fn scan_migrations(
         parse_errors,
         warnings,
         tx_lock_graphs,
+        suppressed_hazards: Vec::new(),
     })
 }

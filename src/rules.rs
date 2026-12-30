@@ -1,4 +1,5 @@
 use crate::ast_span::{parse_statements, ParsedStatement};
+use crate::baseline::compute_hazard_fingerprint;
 use crate::catalog::{rel_ident, CatalogTracker};
 use crate::expr_types::parse_col_type;
 use crate::ident::{quote_qualified_parts, RelIdent};
@@ -50,6 +51,7 @@ pub fn analyze_sql_with_catalog(
         parse_errors: Vec::new(),
         warnings: Vec::new(),
         tx_lock_graphs,
+        suppressed_hazards: Vec::new(),
     })
 }
 
@@ -350,6 +352,11 @@ fn eval_stmt(
         } else {
             estimate_hazard_blocked_queries(h.max_lock, h.rewrites_heap, timeout_ms, traffic)
         };
+        if let Ok(fp) =
+            compute_hazard_fingerprint(&h.file, h.rule_id, &h.target_relation, h.max_lock)
+        {
+            h.fingerprint = fp;
+        }
     }
 
     statements.push(StatementLockObservation {
@@ -855,5 +862,6 @@ pub fn make_hazard(
         simulated_blocked_queries: 0,
         safe_recipe_sql,
         span: stmt.span,
+        fingerprint: String::new(),
     }
 }

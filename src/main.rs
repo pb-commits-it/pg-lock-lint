@@ -1,3 +1,4 @@
+use pg_lock_lint::baseline::{apply_baseline, load_baseline};
 use pg_lock_lint::render::format_report;
 use pg_lock_lint::sarif::OutputFormat;
 use pg_lock_lint::scanner::{MigrationFramework, ScanOptions};
@@ -13,6 +14,7 @@ Usage:
 Options:
   --framework <auto|flyway|goose|prisma|raw> Migration framework for `scan` (default: auto)
   --allow-empty                              Allow `scan` to exit 0 with warning when 0 files/statements are found
+  --baseline <file>                          Suppress grandfathered findings from a prior SARIF or JSON baseline
   --pg <14|15|16|17>                         Target PostgreSQL version (default: 17)
   --format <text|json|sarif|pr-markdown>     Output format (default: text)
   --read-rps <float>                         Simulated SELECT RPS (default: 500)
@@ -28,6 +30,7 @@ enum Subcommand {
 
 struct CliOptions {
     subcommand: Subcommand,
+    baseline: Option<PathBuf>,
     pg_version: PgVersion,
     format: OutputFormat,
     traffic: TrafficProfile,
@@ -60,6 +63,17 @@ fn main() -> ExitCode {
         }
     };
 
+    let baseline = match &opts.baseline {
+        Some(path) => match load_baseline(path) {
+            Ok(b) => Some(b),
+            Err(err) => {
+                eprintln!("error: {err}");
+                return ExitCode::from(2);
+            }
+        },
+        None => None,
+    };
+
     let report = match &opts.subcommand {
         Subcommand::Check { paths } => {
             let path_refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
@@ -71,13 +85,17 @@ fn main() -> ExitCode {
         } => scan_migrations(dir, *scan_opts, opts.pg_version, opts.traffic),
     };
 
-    let report = match report {
+    let mut report = match report {
         Ok(r) => r,
         Err(err) => {
             eprintln!("error: {err}");
             return ExitCode::from(2);
         }
     };
+
+    if let Some(ref base) = baseline {
+        let _ = apply_baseline(&mut report, base);
+    }
 
     match format_report(&report, opts.format) {
         Ok(rendered) => {
@@ -119,6 +137,7 @@ fn parse_cli(args: &[String]) -> Result<Option<CliOptions>, LintError> {
     };
 
     let mut paths = Vec::new();
+    let mut baseline = None;
     let mut pg_version = PgVersion::V17;
     let mut format = OutputFormat::Text;
     let mut traffic = TrafficProfile::default();
@@ -146,6 +165,10 @@ fn parse_cli(args: &[String]) -> Result<Option<CliOptions>, LintError> {
                     ));
                 }
                 allow_empty = true;
+            }
+            "--baseline" => {
+                i += 1;
+                baseline = Some(PathBuf::from(require_val(args, i, "--baseline")?));
             }
             "--pg" => {
                 i += 1;
@@ -211,6 +234,7 @@ fn parse_cli(args: &[String]) -> Result<Option<CliOptions>, LintError> {
 
     Ok(Some(CliOptions {
         subcommand,
+        baseline,
         pg_version,
         format,
         traffic,

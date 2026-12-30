@@ -98,6 +98,7 @@ pub fn eval_add_column(
                 rel,
             ),
             span: stmt.span,
+            fingerprint: String::new(),
         });
     } else if !is_new && has_not_null && !has_any_default {
         let mut steps = base_add_col_step(at, cmd, cdef);
@@ -117,6 +118,7 @@ pub fn eval_add_column(
             simulated_blocked_queries: 0,
             safe_recipe_sql: steps,
             span: stmt.span,
+            fingerprint: String::new(),
         });
     }
 

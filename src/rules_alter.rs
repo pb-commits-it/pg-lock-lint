@@ -112,6 +112,7 @@ pub fn analyze_alter_table(
                 simulated_blocked_queries: 0,
                 safe_recipe_sql: recipe_split_not_valid_and_validate(at, rel, &con_name),
                 span: stmt.span,
+                fingerprint: String::new(),
             });
         } else {
             catalog.validate_constraint(&rkey, &con_name);
@@ -141,6 +142,7 @@ pub fn analyze_alter_table(
             simulated_blocked_queries: 0,
             safe_recipe_sql: recipe_wrap_lock_timeout(stmt.sql),
             span: stmt.span,
+            fingerprint: String::new(),
         });
     }
 
@@ -240,6 +242,7 @@ fn eval_subcmd(
                     simulated_blocked_queries: 0,
                     safe_recipe_sql: recipe_set_not_null(rel, &cmd.name),
                     span: stmt.span,
+                    fingerprint: String::new(),
                 });
             }
             (PgLockMode::AccessExclusive, false, needs_scan)
@@ -274,6 +277,7 @@ fn eval_subcmd(
                                 at, cmd, &cmd.name, cdef, rel,
                             ),
                             span: stmt.span,
+                            fingerprint: String::new(),
                         });
                     }
                     return (PgLockMode::AccessExclusive, rewrites, rewrites);

@@ -52,6 +52,7 @@ pub fn eval_constraint(
                     simulated_blocked_queries: 0,
                     safe_recipe_sql: steps,
                     span: stmt.span,
+                    fingerprint: String::new(),
                 });
             }
             (PgLockMode::ShareRowExclusive, false)
@@ -87,6 +88,7 @@ pub fn eval_constraint(
                     simulated_blocked_queries: 0,
                     safe_recipe_sql: steps,
                     span: stmt.span,
+                    fingerprint: String::new(),
                 });
             }
             (PgLockMode::AccessExclusive, false)
@@ -121,6 +123,7 @@ pub fn eval_constraint(
                     simulated_blocked_queries: 0,
                     safe_recipe_sql: steps,
                     span: stmt.span,
+                    fingerprint: String::new(),
                 });
             }
             (PgLockMode::AccessExclusive, false)
@@ -172,6 +175,7 @@ pub fn eval_partition_cmd(
                 simulated_blocked_queries: 0,
                 safe_recipe_sql: recipe_attach_partition(&child, pkeys, pcmd.bound.as_ref(), stmt.sql),
                 span: stmt.span,
+                fingerprint: String::new(),
             });
         }
         return (PgLockMode::AccessExclusive, false);
@@ -194,6 +198,7 @@ pub fn eval_partition_cmd(
                 simulated_blocked_queries: 0,
                 safe_recipe_sql: vec![detach_sql],
                 span: stmt.span,
+                fingerprint: String::new(),
             });
         }
         (PgLockMode::ShareUpdateExclusive, false)
@@ -213,6 +218,7 @@ pub fn eval_partition_cmd(
                 simulated_blocked_queries: 0,
                 safe_recipe_sql: vec![detach_sql],
                 span: stmt.span,
+                fingerprint: String::new(),
             });
         }
         (PgLockMode::AccessExclusive, false)

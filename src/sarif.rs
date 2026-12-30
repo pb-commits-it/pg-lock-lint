@@ -67,7 +67,17 @@ pub fn format_sarif(report: &LintReport) -> Result<String, LintError> {
         })
         .collect();
 
-    let results_json: Vec<serde_json::Value> = report.hazards.iter().map(hazard_to_sarif).collect();
+    let mut results_json: Vec<serde_json::Value> = report
+        .hazards
+        .iter()
+        .map(|h| hazard_to_sarif(h, false))
+        .collect();
+    results_json.extend(
+        report
+            .suppressed_hazards
+            .iter()
+            .map(|h| hazard_to_sarif(h, true)),
+    );
     let mut notifications: Vec<serde_json::Value> = report
         .parse_errors
         .iter()
@@ -84,6 +94,27 @@ pub fn format_sarif(report: &LintReport) -> Result<String, LintError> {
             "message": { "text": format!("{}: {}", w.file, w.message) }
         })
     }));
+    if !report.suppressed_hazards.is_empty() {
+        notifications.push(serde_json::json!({
+            "level": "note",
+            "message": {
+                "text": format!(
+                    "Suppressed {} baseline hazard(s) via --baseline",
+                    report.suppressed_hazards.len()
+                )
+            }
+        }));
+    }
+
+    let mut invocation = serde_json::json!({
+        "executionSuccessful": report.parse_errors.is_empty(),
+        "toolExecutionNotifications": notifications
+    });
+    if !report.suppressed_hazards.is_empty() {
+        invocation["properties"] = serde_json::json!({
+            "baselineSuppressedCount": report.suppressed_hazards.len()
+        });
+    }
 
     let doc = serde_json::json!({
         "$schema": SARIF_SCHEMA_URL,
@@ -98,10 +129,7 @@ pub fn format_sarif(report: &LintReport) -> Result<String, LintError> {
                     "rules": rules_json
                 }
             },
-            "invocations": [{
-                "executionSuccessful": report.parse_errors.is_empty(),
-                "toolExecutionNotifications": notifications
-            }],
+            "invocations": [invocation],
             "results": results_json
         }]
     });
@@ -109,7 +137,7 @@ pub fn format_sarif(report: &LintReport) -> Result<String, LintError> {
     serde_json::to_string_pretty(&doc).map_err(|e| LintError::InvalidArgument(e.to_string()))
 }
 
-fn hazard_to_sarif(h: &StatementHazard) -> serde_json::Value {
+fn hazard_to_sarif(h: &StatementHazard, suppressed: bool) -> serde_json::Value {
     let rule_index = RULE_SPECS
         .iter()
         .position(|r| r.id == h.rule_id)
@@ -144,6 +172,20 @@ fn hazard_to_sarif(h: &StatementHazard) -> serde_json::Value {
             "safeRecipeSql": h.safe_recipe_sql
         }
     });
+
+    if !h.fingerprint.is_empty() {
+        obj["partialFingerprints"] = serde_json::json!({
+            "pgLockLint/v1": h.fingerprint
+        });
+    }
+
+    if suppressed {
+        obj["suppressions"] = serde_json::json!([{
+            "kind": "external",
+            "status": "accepted",
+            "justification": "Suppressed by --baseline"
+        }]);
+    }
 
     if !h.safe_recipe_sql.is_empty() {
         obj["fixes"] = serde_json::json!([{
@@ -180,6 +222,9 @@ fn sarif_region(span: SourceSpan) -> serde_json::Value {
 }
 
 pub fn normalize_sarif_uri(raw_path: &str) -> String {
+    if raw_path.starts_with("file:///") {
+        return raw_path.to_string();
+    }
     let path = std::path::Path::new(raw_path);
     if path.is_absolute() {
         if let Ok(cwd) = std::env::current_dir() {

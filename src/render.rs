@@ -27,6 +27,13 @@ pub fn format_text(report: &LintReport) -> String {
             "pg-lock-lint (PG {pg}): 0 hazards across {} statement(s)",
             report.statements.len()
         );
+        if !report.suppressed_hazards.is_empty() {
+            let _ = writeln!(
+                out,
+                "note: suppressed {} baseline hazard(s) via --baseline",
+                report.suppressed_hazards.len()
+            );
+        }
         return out;
     }
     for h in &report.hazards {
@@ -45,6 +52,13 @@ pub fn format_text(report: &LintReport) -> String {
         for step in &h.safe_recipe_sql {
             let _ = writeln!(out, "  fix: {step}");
         }
+    }
+    if !report.suppressed_hazards.is_empty() {
+        let _ = writeln!(
+            out,
+            "note: suppressed {} baseline hazard(s) via --baseline",
+            report.suppressed_hazards.len()
+        );
     }
     out
 }
@@ -90,6 +104,13 @@ pub fn format_pr_markdown(report: &LintReport) -> String {
             "0 blocking DDL hazards detected across **{}** statement(s).",
             report.statements.len()
         );
+        if !report.suppressed_hazards.is_empty() {
+            let _ = writeln!(
+                out,
+                "\n_{} baseline hazard(s) suppressed via `--baseline`._",
+                report.suppressed_hazards.len()
+            );
+        }
         return out;
     }
 
@@ -99,6 +120,13 @@ pub fn format_pr_markdown(report: &LintReport) -> String {
         report.hazards.len(),
         report.statements.len()
     );
+    if !report.suppressed_hazards.is_empty() {
+        let _ = writeln!(
+            out,
+            "_{} baseline hazard(s) suppressed via `--baseline`._\n",
+            report.suppressed_hazards.len()
+        );
+    }
     let _ = writeln!(
         out,
         "| Rule | Location | Target | Max Lock | Heap Rewrite | Est. Stalled Queries |"
