@@ -121,8 +121,9 @@ pub fn eval_add_column(
     }
 
     let prefix = base_add_col_step(at, cmd, cdef);
+    let mut cmd_lock = PgLockMode::AccessExclusive;
     for (con, stype) in &inline_cons {
-        let _ = eval_constraint(
+        let (con_lock, con_rewrites) = eval_constraint(
             file,
             stmt,
             at,
@@ -136,8 +137,10 @@ pub fn eval_add_column(
             catalog,
             hazards,
         );
+        cmd_lock = cmd_lock.max(con_lock);
+        rewrites |= con_rewrites;
     }
-    (PgLockMode::AccessExclusive, rewrites)
+    (cmd_lock, rewrites)
 }
 
 fn str_node(s: &str) -> Node {

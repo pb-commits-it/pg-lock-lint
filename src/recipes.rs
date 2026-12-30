@@ -251,3 +251,41 @@ pub fn recipe_split_tx_ddl_and_dml(
     }
     steps
 }
+
+pub fn recipe_split_not_valid_and_validate(
+    at: &AlterTableStmt,
+    rel: &RelIdent,
+    con_name: &str,
+) -> Vec<String> {
+    let non_validate_cmds: Vec<Node> = at
+        .cmds
+        .iter()
+        .filter(|cn| {
+            !matches!(
+                cn.node.as_ref(),
+                Some(NodeEnum::AlterTableCmd(c))
+                    if AlterTableType::try_from(c.subtype) == Ok(AlterTableType::AtValidateConstraint)
+            )
+        })
+        .cloned()
+        .collect();
+
+    let qrel = rel.display_unquoted_or_quoted();
+    let qcon = quote_ident(con_name);
+    let mut steps = Vec::new();
+
+    if !non_validate_cmds.is_empty() {
+        let mut step1_at = at.clone();
+        step1_at.cmds = non_validate_cmds;
+        if let Some(step1_sql) = deparse_stmt(NodeEnum::AlterTableStmt(step1_at)) {
+            steps.push(format!(
+                "BEGIN; SET LOCAL lock_timeout = '2s'; {step1_sql} COMMIT;"
+            ));
+        }
+    } else {
+        steps.push("COMMIT;".to_string());
+    }
+
+    steps.push(format!("ALTER TABLE {qrel} VALIDATE CONSTRAINT {qcon};"));
+    steps
+}

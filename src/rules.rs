@@ -67,6 +67,8 @@ fn eval_stmt(
     let mut max_lock = None;
     let mut rewrites_heap = false;
     let mut is_new = false;
+    let mut subcmd_locks = Vec::new();
+    let _stmt_seq = catalog.advance_stmt_seq();
     let timeout_ms = catalog.lock_timeout_ms();
     let timeout_set = timeout_ms.is_some();
     let in_tx = catalog.in_tx();
@@ -164,6 +166,7 @@ fn eval_stmt(
             let out = analyze_alter_table(file, stmt, at, &ri, is_new, catalog);
             max_lock = Some(out.max_lock);
             rewrites_heap = out.rewrites_heap;
+            subcmd_locks = out.subcmd_locks;
             hazards.extend(out.hazards);
             collect_alter_rel_locks(at, &ri, out.max_lock, &mut stmt_rel_locks);
         }
@@ -358,6 +361,7 @@ fn eval_stmt(
         in_transaction: catalog.in_tx(),
         is_new_table: is_new,
         span: Some(stmt.span),
+        subcmd_locks,
     });
 }
 

@@ -32,6 +32,9 @@ pub fn eval_constraint(
             if let Some(pk) = &con.pktable {
                 catalog.register_fk_reference(&rel_ident(pk).canonical_key());
             }
+            if con.skip_validation {
+                catalog.record_unvalidated_constraint(&rkey, &con.conname);
+            }
             if !is_new && !con.skip_validation {
                 let mut steps = prefix_steps.to_vec();
                 steps.extend(recipe_constraint_not_valid(at, cmd, con, rel));
@@ -64,6 +67,9 @@ pub fn eval_constraint(
                 ref_cols,
                 con.skip_validation,
             );
+            if con.skip_validation {
+                catalog.record_unvalidated_constraint(&rkey, &con.conname);
+            }
             if !is_new && !con.skip_validation {
                 let mut steps = prefix_steps.to_vec();
                 steps.extend(recipe_constraint_not_valid(at, cmd, con, rel));

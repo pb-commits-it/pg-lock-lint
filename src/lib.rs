@@ -104,6 +104,14 @@ pub struct StatementHazard {
     pub span: SourceSpan,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SubcmdLockDetail {
+    pub subtype: String,
+    pub lock_mode: PgLockMode,
+    pub rewrites_heap: bool,
+    pub scans_table: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct StatementLockObservation {
     pub statement_sql: String,
@@ -114,6 +122,8 @@ pub struct StatementLockObservation {
     pub in_transaction: bool,
     pub is_new_table: bool,
     pub span: Option<SourceSpan>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subcmd_locks: Vec<SubcmdLockDetail>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]

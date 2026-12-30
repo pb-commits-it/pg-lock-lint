@@ -25,6 +25,7 @@ struct SavepointFrame {
     validated_not_null_cols: HashMap<String, HashSet<String>>,
     unvalidated_check_cols: HashMap<(String, String), HashSet<String>>,
     validated_check_cols: HashMap<String, HashSet<String>>,
+    unvalidated_constraints: HashMap<(String, String), (Option<usize>, usize)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -32,6 +33,7 @@ pub struct CatalogTracker {
     pub implicit_tx_wrapper: bool,
     pub explicit_in_tx: bool,
     pub tx_seq: usize,
+    pub stmt_seq: usize,
     pub tx_graph: TxLockGraph,
     completed_tx_graphs: Vec<TransactionLockSummary>,
     savepoints: Vec<SavepointFrame>,
@@ -51,6 +53,7 @@ pub struct CatalogTracker {
     validated_not_null_cols: HashMap<String, HashSet<String>>,
     unvalidated_check_cols: HashMap<(String, String), HashSet<String>>,
     validated_check_cols: HashMap<String, HashSet<String>>,
+    unvalidated_constraints: HashMap<(String, String), (Option<usize>, usize)>,
     referenced_tables: HashSet<String>,
 }
 
@@ -90,6 +93,35 @@ impl CatalogTracker {
         } else {
             None
         }
+    }
+
+    pub fn advance_stmt_seq(&mut self) -> usize {
+        self.stmt_seq += 1;
+        self.stmt_seq
+    }
+
+    pub fn record_unvalidated_constraint(&mut self, rel_key: &str, conname: &str) {
+        if !rel_key.is_empty() && !conname.is_empty() {
+            self.unvalidated_constraints.insert(
+                (rel_key.to_string(), conname.to_string()),
+                (self.current_tx_seq(), self.stmt_seq),
+            );
+        }
+    }
+
+    pub fn constraint_added_in_same_stmt(&self, rel_key: &str, conname: &str) -> bool {
+        self.unvalidated_constraints
+            .get(&(rel_key.to_string(), conname.to_string()))
+            .is_some_and(|&(_, added_stmt)| added_stmt == self.stmt_seq)
+    }
+
+    pub fn constraint_added_in_same_tx(&self, rel_key: &str, conname: &str) -> bool {
+        let Some(cur_tx) = self.current_tx_seq() else {
+            return false;
+        };
+        self.unvalidated_constraints
+            .get(&(rel_key.to_string(), conname.to_string()))
+            .is_some_and(|&(added_tx, _)| added_tx == Some(cur_tx))
     }
 
     pub fn in_tx(&self) -> bool {
@@ -212,6 +244,7 @@ impl CatalogTracker {
 
     pub fn validate_constraint(&mut self, rel_key: &str, conname: &str) {
         let key = (rel_key.to_string(), conname.to_string());
+        self.unvalidated_constraints.remove(&key);
         if let Some(cols) = self.unvalidated_check_cols.remove(&key) {
             self.validated_check_cols
                 .entry(rel_key.to_string())
@@ -322,6 +355,7 @@ impl CatalogTracker {
                     validated_not_null_cols: self.validated_not_null_cols.clone(),
                     unvalidated_check_cols: self.unvalidated_check_cols.clone(),
                     validated_check_cols: self.validated_check_cols.clone(),
+                    unvalidated_constraints: self.unvalidated_constraints.clone(),
                 });
             }
             TransactionStmtKind::TransStmtRollbackTo if self.in_tx() => {
@@ -343,6 +377,7 @@ impl CatalogTracker {
                     self.validated_not_null_cols = snap.validated_not_null_cols;
                     self.unvalidated_check_cols = snap.unvalidated_check_cols;
                     self.validated_check_cols = snap.validated_check_cols;
+                    self.unvalidated_constraints = snap.unvalidated_constraints;
                     // Keep savepoint `sp` on the stack per PostgreSQL AbortSubTransaction.
                     self.savepoints.truncate(idx + 1);
                 }
