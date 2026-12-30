@@ -146,21 +146,53 @@ pub fn estimate_hazard_blocked_queries(
     lock_timeout_ms: Option<u64>,
     traffic: TrafficProfile,
 ) -> u64 {
+    estimate_hazard_blocked_queries_with_exec(
+        max_lock,
+        rewrites_heap,
+        lock_timeout_ms,
+        traffic,
+        None,
+    )
+}
+
+pub fn estimate_hazard_blocked_queries_with_exec(
+    max_lock: PgLockMode,
+    rewrites_heap: bool,
+    lock_timeout_ms: Option<u64>,
+    traffic: TrafficProfile,
+    ddl_exec_ms_override: Option<u64>,
+) -> u64 {
     if !max_lock.blocks_reads() && !max_lock.blocks_writes() {
         return 0;
     }
-    let ddl_exec_ms = if max_lock != PgLockMode::AccessExclusive || rewrites_heap {
-        traffic.slow_reader_ms
-    } else {
-        0
-    };
-    simulate_lock_queue(QueueSimConfig {
+    let ddl_exec_ms = ddl_exec_ms_override.unwrap_or_else(|| {
+        if max_lock != PgLockMode::AccessExclusive || rewrites_heap {
+            traffic.slow_reader_ms
+        } else {
+            0
+        }
+    });
+    let full = simulate_lock_queue(QueueSimConfig {
         ddl_lock: max_lock,
         traffic,
         lock_timeout_ms,
         ddl_exec_ms,
-    })
-    .total_stalled_queries
+    });
+    if ddl_exec_ms_override.is_some() && full.ddl_aborted_on_timeout && ddl_exec_ms > 0 {
+        let hold_only = simulate_lock_queue(QueueSimConfig {
+            ddl_lock: max_lock,
+            traffic: TrafficProfile {
+                slow_reader_ms: 0,
+                ..traffic
+            },
+            lock_timeout_ms: None,
+            ddl_exec_ms,
+        });
+        return full
+            .total_stalled_queries
+            .max(hold_only.total_stalled_queries);
+    }
+    full.total_stalled_queries
 }
 
 pub fn simulate_lock_queue(cfg: QueueSimConfig) -> QueueSimResult {

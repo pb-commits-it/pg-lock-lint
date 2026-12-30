@@ -225,3 +225,29 @@ pub fn recipe_wrap_lock_timeout(stmt_sql: &str) -> Vec<String> {
         "BEGIN; SET LOCAL lock_timeout = '2s'; {clean}; COMMIT;"
     )]
 }
+
+pub fn recipe_split_tx_ddl_and_dml(
+    _rel: &str,
+    ddl_sql: &str,
+    stmt_sql: &str,
+    wrap_second_as_ddl: bool,
+) -> Vec<String> {
+    let mut steps = Vec::new();
+    let first = ddl_sql.trim().trim_end_matches(';').trim();
+    if !first.is_empty() {
+        steps.push(format!(
+            "BEGIN; SET LOCAL lock_timeout = '2s'; {first}; COMMIT;"
+        ));
+    }
+    let second = stmt_sql.trim().trim_end_matches(';').trim();
+    if !second.is_empty() {
+        if wrap_second_as_ddl {
+            steps.push(format!(
+                "BEGIN; SET LOCAL lock_timeout = '2s'; {second}; COMMIT;"
+            ));
+        } else {
+            steps.push(format!("{second};"));
+        }
+    }
+    steps
+}

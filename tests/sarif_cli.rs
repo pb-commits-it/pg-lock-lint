@@ -149,9 +149,9 @@ fn sarif_2_1_0_schema_properties_regions_and_fixes() {
     let rules = run["tool"]["driver"]["rules"]
         .as_array()
         .expect("rules array");
-    assert_eq!(rules.len(), 14);
+    assert_eq!(rules.len(), 16);
     assert_eq!(rules[0]["id"], "PGL001");
-    assert_eq!(rules[13]["id"], "PGL014");
+    assert_eq!(rules[15]["id"], "PGL016");
 
     let res = &run["results"][0];
     assert_eq!(res["ruleId"], "PGL008");

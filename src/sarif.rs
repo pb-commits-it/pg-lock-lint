@@ -32,7 +32,7 @@ pub struct RuleSpec {
     pub full: &'static str,
 }
 
-pub const RULE_SPECS: [RuleSpec; 14] = [
+pub const RULE_SPECS: [RuleSpec; 16] = [
     RuleSpec { id: "PGL001", name: "CreateIndexBlockingOrTxConcurrent", short: "CREATE INDEX blocks writes or runs CONCURRENTLY inside a transaction", full: "Build indexes on existing tables with CREATE INDEX CONCURRENTLY outside a transaction block." },
     RuleSpec { id: "PGL002", name: "DropIndexBlockingOrTxConcurrent", short: "DROP INDEX acquires AccessExclusiveLock or runs CONCURRENTLY inside a transaction", full: "Drop indexes on live tables with DROP INDEX CONCURRENTLY outside a transaction block." },
     RuleSpec { id: "PGL003", name: "AddColumnHeapRewrite", short: "ADD COLUMN with volatile, serial, or stored generated default rewrites the heap", full: "Add nullable column first, set default in metadata, and backfill in bounded batches." },
@@ -47,6 +47,8 @@ pub const RULE_SPECS: [RuleSpec; 14] = [
     RuleSpec { id: "PGL012", name: "ClusterHeapRewrite", short: "CLUSTER rewrites the entire table heap under AccessExclusiveLock", full: "Record clustering metadata via ALTER TABLE ... CLUSTER ON without rewriting the live heap." },
     RuleSpec { id: "PGL013", name: "PartitionAttachOrDetachBlocking", short: "ATTACH/DETACH PARTITION blocks traffic without pre-validated CHECK or CONCURRENTLY", full: "Pre-validate a matching CHECK constraint on the child before ATTACH PARTITION and use DETACH PARTITION CONCURRENTLY." },
     RuleSpec { id: "PGL014", name: "TruncateLiveTable", short: "TRUNCATE acquires AccessExclusiveLock and rewrites relfilenode", full: "Replace TRUNCATE on live tables with bounded ctid-batched DELETE statements followed by VACUUM." },
+    RuleSpec { id: "PGL015", name: "TxLockQueueAmplification", short: "Transaction holds a blocking DDL lock across DML/queries, upgrades locks, or chains cross-table DDL", full: "Split DDL into short isolated transactions with SET LOCAL lock_timeout and run DML/backfills outside DDL transactions." },
+    RuleSpec { id: "PGL016", name: "TxLockTimeoutMissingOrReset", short: "Transaction executes blocking DDL or LOCK TABLE without an active lock_timeout or after resetting it", full: "Set SET LOCAL lock_timeout at transaction start and never reset or disable it before blocking DDL completes." },
 ];
 
 pub fn format_sarif(report: &LintReport) -> Result<String, LintError> {

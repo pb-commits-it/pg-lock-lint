@@ -15,6 +15,7 @@ mod rules_alter;
 mod rules_constraints;
 mod rules_maint;
 pub mod sarif;
+pub mod tx_graph;
 
 use crate::catalog::CatalogTracker;
 use crate::loader::load_migration_inputs;
@@ -129,6 +130,8 @@ pub struct LintReport {
     pub parse_errors: Vec<FileDiagnostic>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<FileDiagnostic>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tx_lock_graphs: Vec<tx_graph::TransactionLockSummary>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,7 +160,11 @@ pub fn analyze_sql(
     traffic: TrafficProfile,
 ) -> Result<LintReport, LintError> {
     let mut catalog = CatalogTracker::default();
-    analyze_sql_with_catalog(file, sql, pg_version, traffic, &mut catalog)
+    let mut rep = analyze_sql_with_catalog(file, sql, pg_version, traffic, &mut catalog)?;
+    catalog.finalize_open_tx_graph();
+    rep.tx_lock_graphs
+        .extend(catalog.take_completed_tx_graphs());
+    Ok(rep)
 }
 
 pub fn analyze_migrations(
@@ -171,9 +178,11 @@ pub fn analyze_migrations(
     let mut hazards = Vec::new();
     let mut parse_errors = Vec::new();
     let mut warnings = Vec::new();
+    let mut tx_lock_graphs = Vec::new();
 
     for mig in loaded {
         catalog.finish_migration_file(mig.implicit_tx);
+        tx_lock_graphs.extend(catalog.take_completed_tx_graphs());
         for message in mig.warnings {
             warnings.push(FileDiagnostic {
                 file: mig.display_path.clone(),
@@ -192,6 +201,7 @@ pub fn analyze_migrations(
                     statements.extend(rep.statements);
                     hazards.extend(rep.hazards);
                     warnings.extend(rep.warnings);
+                    tx_lock_graphs.extend(rep.tx_lock_graphs);
                 }
                 Err(LintError::Parse { file, message }) => {
                     parse_errors.push(FileDiagnostic { file, message });
@@ -207,11 +217,15 @@ pub fn analyze_migrations(
         }
     }
 
+    catalog.finalize_open_tx_graph();
+    tx_lock_graphs.extend(catalog.take_completed_tx_graphs());
+
     Ok(LintReport {
         pg_version: Some(pg_version),
         statements,
         hazards,
         parse_errors,
         warnings,
+        tx_lock_graphs,
     })
 }
